@@ -86,6 +86,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -114,6 +115,7 @@ import com.rezkamodern.domain.model.CatalogLayoutMode
 import com.rezkamodern.domain.model.ThemeMode
 import com.rezkamodern.ui.components.StaggeredEntrance
 import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.components.liquidGlassPulse
 import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
 import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
 import com.rezkamodern.ui.navigation.RezkaUiPalette
@@ -240,6 +242,8 @@ fun SettingsScreen(
             selectedThemeMode = selectedThemeMode,
             activeAccentKey = state.settings.accentColorKey,
             selectedCatalogLayout = selectedCatalogLayout,
+            gyroEffectsEnabled = state.settings.gyroEffectsEnabled,
+            reducedMotion = state.settings.reducedMotion,
             accentPresets = accentPresets,
             supportsDynamicColor = supportsDynamicColor,
             isLightTheme = isLightTheme,
@@ -247,7 +251,9 @@ fun SettingsScreen(
             onAccentColor = onAccentColor,
             onSelectThemeMode = viewModel::setThemeMode,
             onSelectAccentKey = viewModel::setAccentColorKey,
-            onSelectCatalogLayout = viewModel::setCatalogLayout
+            onSelectCatalogLayout = viewModel::setCatalogLayout,
+            onToggleGyroEffects = viewModel::setGyroEffectsEnabled,
+            onToggleReducedMotion = viewModel::setReducedMotion
         )
     }
 
@@ -540,6 +546,8 @@ private fun AppearanceSettingsCard(
     selectedThemeMode: ThemeMode,
     activeAccentKey: String,
     selectedCatalogLayout: CatalogLayoutMode,
+    gyroEffectsEnabled: Boolean,
+    reducedMotion: Boolean,
     accentPresets: List<AccentColorPreset>,
     supportsDynamicColor: Boolean,
     isLightTheme: Boolean,
@@ -547,7 +555,9 @@ private fun AppearanceSettingsCard(
     onAccentColor: Color,
     onSelectThemeMode: (ThemeMode) -> Unit,
     onSelectAccentKey: (String) -> Unit,
-    onSelectCatalogLayout: (CatalogLayoutMode) -> Unit
+    onSelectCatalogLayout: (CatalogLayoutMode) -> Unit,
+    onToggleGyroEffects: (Boolean) -> Unit,
+    onToggleReducedMotion: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -682,6 +692,27 @@ private fun AppearanceSettingsCard(
                 )
             }
         }
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        SettingsSwitchRow(
+            title = "3D-гироскоп и блик постеров",
+            subtitle = if (reducedMotion) {
+                "Отключено, пока активен режим уменьшения анимаций"
+            } else {
+                "Реакция постеров на наклон устройства"
+            },
+            checked = gyroEffectsEnabled,
+            enabled = !reducedMotion,
+            onCheckedChange = onToggleGyroEffects
+        )
+
+        SettingsSwitchRow(
+            title = "Уменьшить анимации",
+            subtitle = "Отключает 3D-эффекты, дрейф фона и каскадные переходы",
+            checked = reducedMotion,
+            onCheckedChange = onToggleReducedMotion
+        )
     }
 }
 
@@ -842,84 +873,91 @@ private fun MirrorsSettingsCard(
         Spacer(modifier = Modifier.height(2.dp))
 
         state.settings.customMirrors.forEach { mirror ->
-            val isSelected = mirror == state.settings.mirrorUrl
-            val isPinging = mirror in state.pingingMirrors
-            val pingResult = state.pingResults[mirror]
-            val isCustom = mirror !in AppSettings.DEFAULT_MIRRORS
+            key(mirror) {
+                val isSelected = mirror == state.settings.mirrorUrl
+                val isPinging = mirror in state.pingingMirrors
+                val pingResult = state.pingResults[mirror]
+                val isCustom = mirror !in AppSettings.DEFAULT_MIRRORS
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(
-                        if (isSelected) RezkaUiPalette.Elevated else Color.Transparent
-                    )
-                    .clickable { onSelectMirror(mirror) }
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
-                    selected = isSelected,
-                    onClick = { onSelectMirror(mirror) },
-                    colors = RadioButtonDefaults.colors(
-                        selectedColor = RezkaUiPalette.Accent,
-                        unselectedColor = RezkaUiPalette.TextSecondary
-                    )
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = mirror,
-                        color = RezkaUiPalette.TextPrimary,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (pingResult != null) {
-                        Text(
-                            text = if (pingResult.reachable) {
-                                "Доступно • ${pingResult.latencyMs} мс"
-                            } else {
-                                "Недоступно"
-                            },
-                            fontSize = 11.sp,
-                            color = if (pingResult.reachable) {
-                                RezkaUiPalette.Success
-                            } else {
-                                RezkaUiPalette.Error
-                            }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            if (isSelected) RezkaUiPalette.Elevated else Color.Transparent
                         )
-                    }
-                }
-
-                if (isPinging) {
-                    CircularProgressIndicator(
-                        color = RezkaUiPalette.Accent,
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp)
-                            .size(16.dp),
-                        strokeWidth = 2.dp
+                        .liquidGlassPulse(
+                            selected = isSelected,
+                            accentColor = RezkaUiPalette.Accent,
+                            cornerRadius = 10.dp
+                        )
+                        .clickable { onSelectMirror(mirror) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = isSelected,
+                        onClick = { onSelectMirror(mirror) },
+                        colors = RadioButtonDefaults.colors(
+                            selectedColor = RezkaUiPalette.Accent,
+                            unselectedColor = RezkaUiPalette.TextSecondary
+                        )
                     )
-                } else {
-                    TextButton(onClick = { onPingMirror(mirror) }) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Проверить",
+                            text = mirror,
+                            color = RezkaUiPalette.TextPrimary,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (pingResult != null) {
+                            Text(
+                                text = if (pingResult.reachable) {
+                                    "Доступно • ${pingResult.latencyMs} мс"
+                                } else {
+                                    "Недоступно"
+                                },
+                                fontSize = 11.sp,
+                                color = if (pingResult.reachable) {
+                                    RezkaUiPalette.Success
+                                } else {
+                                    RezkaUiPalette.Error
+                                }
+                            )
+                        }
+                    }
+
+                    if (isPinging) {
+                        CircularProgressIndicator(
                             color = RezkaUiPalette.Accent,
-                            fontSize = 11.sp
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp)
+                                .size(16.dp),
+                            strokeWidth = 2.dp
                         )
+                    } else {
+                        TextButton(onClick = { onPingMirror(mirror) }) {
+                            Text(
+                                text = "Проверить",
+                                color = RezkaUiPalette.Accent,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
-                }
 
-                if (isCustom && state.settings.customMirrors.size > 1) {
-                    IconButton(
-                        onClick = { onRemoveMirror(mirror) },
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Удалить зеркало",
-                            tint = RezkaUiPalette.TextSecondary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    if (isCustom && state.settings.customMirrors.size > 1) {
+                        IconButton(
+                            onClick = { onRemoveMirror(mirror) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Удалить зеркало",
+                                tint = RezkaUiPalette.TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1568,12 +1606,14 @@ private fun SettingsSwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true
 ) {
+    val contentAlpha = if (enabled) 1f else 0.5f
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -1582,24 +1622,30 @@ private fun SettingsSwitchRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.bodyMedium,
-                color = RezkaUiPalette.TextPrimary,
+                color = RezkaUiPalette.TextPrimary.copy(alpha = contentAlpha),
                 fontWeight = FontWeight.Medium
             )
             Text(
                 text = subtitle,
                 fontSize = 11.sp,
-                color = RezkaUiPalette.TextSecondary
+                color = RezkaUiPalette.TextSecondary.copy(alpha = contentAlpha)
             )
         }
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = RezkaUiPalette.OnAccent,
                 checkedTrackColor = RezkaUiPalette.Accent,
                 uncheckedThumbColor = RezkaUiPalette.TextSecondary,
                 uncheckedTrackColor = RezkaUiPalette.Elevated,
-                uncheckedBorderColor = RezkaUiPalette.Border
+                uncheckedBorderColor = RezkaUiPalette.Border,
+                disabledCheckedThumbColor = RezkaUiPalette.OnAccent.copy(alpha = 0.55f),
+                disabledCheckedTrackColor = RezkaUiPalette.Accent.copy(alpha = 0.35f),
+                disabledUncheckedThumbColor = RezkaUiPalette.TextSecondary.copy(alpha = 0.45f),
+                disabledUncheckedTrackColor = RezkaUiPalette.Elevated.copy(alpha = 0.55f),
+                disabledUncheckedBorderColor = RezkaUiPalette.Border.copy(alpha = 0.45f)
             )
         )
     }
@@ -1667,6 +1713,11 @@ private fun ThemeModePreviewCard(
                 width = borderWidth,
                 color = borderColor,
                 shape = cardShape
+            )
+            .liquidGlassPulse(
+                selected = selected,
+                accentColor = accentColor,
+                cornerRadius = 12.dp
             )
             .bounceClick(scaleDown = 0.96f, onClick = onClick)
             .padding(8.dp),

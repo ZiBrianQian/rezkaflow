@@ -152,6 +152,14 @@ class SettingsViewModel(
         viewModelScope.launch { appSettings.setAccentColorKey(key) }
     }
 
+    fun setGyroEffectsEnabled(enabled: Boolean) {
+        viewModelScope.launch { appSettings.setGyroEffectsEnabled(enabled) }
+    }
+
+    fun setReducedMotion(enabled: Boolean) {
+        viewModelScope.launch { appSettings.setReducedMotion(enabled) }
+    }
+
     fun setSeekStepSeconds(seconds: Int) {
         viewModelScope.launch { appSettings.setSeekStepSeconds(seconds) }
     }

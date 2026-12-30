@@ -1,5 +1,6 @@
 package com.rezkamodern.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,6 +13,8 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,8 +50,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +65,8 @@ import coil.request.ImageRequest
 import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.FilmType
 import com.rezkamodern.ui.theme.RezkaColors
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -285,7 +294,177 @@ fun FilmListRowCard(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    sharedPosterKey: String? = null
+    sharedPosterKey: String? = null,
+    onToggleBookmark: (() -> Unit)? = null
+) {
+    val rowShape = RoundedCornerShape(14.dp)
+    if (onToggleBookmark == null) {
+        FilmListRowCardBody(
+            film = film,
+            isBookmarked = isBookmarked,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            sharedPosterKey = sharedPosterKey,
+            modifier = modifier
+        )
+        return
+    }
+
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val thresholdPx = with(density) { 76.dp.toPx() }
+    val maxDragPx = with(density) { 112.dp.toPx() }
+    val offsetX = remember(film.url) { Animatable(0f) }
+
+    val dragProgress = (abs(offsetX.value) / thresholdPx).coerceIn(0f, 1f)
+    val isSwipingRight = offsetX.value >= 0f
+    val bucketColor = if (isBookmarked) {
+        RezkaColors.Error.copy(alpha = 0.16f + 0.72f * dragProgress)
+    } else {
+        RezkaColors.AccentRed.copy(alpha = 0.18f + 0.74f * dragProgress)
+    }
+    val bucketContentColor = if (dragProgress > 0.55f) Color.White else RezkaColors.TextPrimary
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .pointerInput(film.url, isBookmarked, onToggleBookmark, thresholdPx, maxDragPx) {
+                val touchSlop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val pointerId = down.id
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var lockedHorizontal = false
+                    var crossed = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            if (lockedHorizontal) {
+                                if (abs(offsetX.value) >= thresholdPx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onToggleBookmark()
+                                }
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.72f,
+                                            stiffness = 400f
+                                        )
+                                    )
+                                }
+                            }
+                            break
+                        }
+                        if (change.isConsumed) {
+                            if (lockedHorizontal) {
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = 0.78f,
+                                            stiffness = 420f
+                                        )
+                                    )
+                                }
+                            }
+                            break
+                        }
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        if (!lockedHorizontal) {
+                            if (abs(totalDx) > touchSlop && abs(totalDx) > abs(totalDy) * 1.4f) {
+                                lockedHorizontal = true
+                            } else if (abs(totalDy) > touchSlop) {
+                                break
+                            }
+                        }
+                        if (lockedHorizontal) {
+                            change.consume()
+                            val next = (offsetX.value + delta.x).coerceIn(-maxDragPx, maxDragPx)
+                            val nowCrossed = abs(next) >= thresholdPx
+                            if (nowCrossed != crossed) {
+                                crossed = nowCrossed
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            scope.launch { offsetX.snapTo(next) }
+                        }
+                    }
+                }
+            }
+    ) {
+        if (abs(offsetX.value) > 1f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(bucketColor)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = if (isSwipingRight) Alignment.CenterStart else Alignment.CenterEnd
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.graphicsLayer {
+                        val iconScale = 0.88f + 0.16f * dragProgress
+                        scaleX = iconScale
+                        scaleY = iconScale
+                        alpha = (0.35f + 0.65f * dragProgress).coerceIn(0f, 1f)
+                    }
+                ) {
+                    if (!isSwipingRight) {
+                        Text(
+                            text = if (isBookmarked) "Убрать" else "В избранное",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = bucketContentColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    MorphingWatchlistIcon(
+                        isSaved = if (isBookmarked) dragProgress < 0.99f else dragProgress >= 0.99f,
+                        tint = bucketContentColor,
+                        size = 20.dp
+                    )
+                    if (isSwipingRight) {
+                        Text(
+                            text = if (isBookmarked) "Убрать" else "В избранное",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = bucketContentColor,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        FilmListRowCardBody(
+            film = film,
+            isBookmarked = isBookmarked,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            sharedPosterKey = sharedPosterKey,
+            modifier = Modifier.graphicsLayer {
+                translationX = offsetX.value
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun FilmListRowCardBody(
+    film: FilmItem,
+    isBookmarked: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+    sharedPosterKey: String?,
+    modifier: Modifier = Modifier
 ) {
     val rowShape = RoundedCornerShape(14.dp)
     val posterCorner = 10.dp

@@ -1,15 +1,25 @@
 package com.rezkamodern.player
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -36,16 +46,33 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rezkamodern.domain.model.OfflineEpisodeRef
@@ -55,7 +82,10 @@ import com.rezkamodern.domain.model.SubtitleTrack
 import com.rezkamodern.domain.model.VideoStream
 import com.rezkamodern.domain.model.VoiceItem
 import com.rezkamodern.ui.theme.RezkaColors
+import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class TrackSheetTab(val title: String) {
     QUALITY("Качество"),
@@ -66,7 +96,11 @@ enum class TrackSheetTab(val title: String) {
     SLEEP("Сон")
 }
 
-private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+internal const val RULER_MIN_SPEED = 0.50f
+internal const val RULER_MAX_SPEED = 2.50f
+internal const val RULER_STEP_SPEED = 0.05f
+private const val RULER_TICK_COUNT = 40
+private val SPEED_PRESETS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 private val SUBTITLE_SCALE_OPTIONS = listOf(
     0.8f to "80%",
     1.0f to "100%",
@@ -80,6 +114,15 @@ private val SUBTITLE_BG_OPACITY_OPTIONS = listOf(
     0.95f to "95%"
 )
 
+/**
+ * Snaps [rawSpeed] to the nearest 0.05× increment clamped to [RULER_MIN_SPEED]..[RULER_MAX_SPEED].
+ */
+fun snapRulerSpeed(rawSpeed: Float): Float {
+    if (!rawSpeed.isFinite()) return 1.0f
+    val clamped = rawSpeed.coerceIn(RULER_MIN_SPEED, RULER_MAX_SPEED)
+    return (clamped * 20f).roundToInt() / 20f
+}
+
 fun formatPlaybackSpeed(speed: Float): String {
     return when {
         speed == 0.5f -> "0.5×"
@@ -89,7 +132,7 @@ fun formatPlaybackSpeed(speed: Float): String {
         speed == 1.5f -> "1.5×"
         speed == 2.0f -> "2×"
         speed % 1f == 0f -> "${speed.toInt()}×"
-        else -> "${"%.2f".format(speed).trimEnd('0').trimEnd('.')}×"
+        else -> "${String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')}×"
     }
 }
 
@@ -470,19 +513,10 @@ fun PlaybackTrackSheet(
                     }
 
                     TrackSheetTab.SPEED -> {
-                        SPEED_OPTIONS.forEach { option ->
-                            val isSelected = abs(playbackSpeed - option) < 0.01f
-                            SheetOptionRow(
-                                label = formatPlaybackSpeed(option),
-                                badge = if (option == 1.0f) "Обычная" else null,
-                                selected = isSelected,
-                                enabled = true,
-                                onClick = {
-                                    onSelectSpeed(option)
-                                    onDismiss()
-                                }
-                            )
-                        }
+                        SpeedRulerDial(
+                            playbackSpeed = playbackSpeed,
+                            onSelectSpeed = onSelectSpeed
+                        )
                     }
 
                     TrackSheetTab.SLEEP -> {
@@ -516,26 +550,333 @@ fun PlaybackTrackSheet(
 }
 
 @Composable
+private fun SpeedRulerDial(
+    playbackSpeed: Float,
+    onSelectSpeed: (Float) -> Unit
+) {
+    val accent = RezkaColors.AccentRed
+    val surfaceElevated = RezkaColors.SurfaceElevated
+    val borderColor = RezkaColors.Border
+    val textPrimary = RezkaColors.TextPrimary
+    val textSecondary = RezkaColors.TextSecondary
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val textMeasurer = rememberTextMeasurer()
+
+    val currentHaptic by rememberUpdatedState(haptic)
+    val currentOnSelectSpeed by rememberUpdatedState(onSelectSpeed)
+
+    val initialSnapped = snapRulerSpeed(playbackSpeed)
+    val animatedSpeed = remember { Animatable(initialSnapped) }
+    var isDragging by remember { mutableStateOf(false) }
+    var dragSpeed by remember { mutableFloatStateOf(initialSnapped) }
+
+    val tickSpacingPx = with(density) { 16.dp.toPx() }
+
+    LaunchedEffect(initialSnapped) {
+        if (!isDragging && abs(animatedSpeed.targetValue - initialSnapped) > 0.005f) {
+            animatedSpeed.animateTo(
+                targetValue = initialSnapped,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val displayedRaw = if (isDragging) dragSpeed else animatedSpeed.value
+    val displayedSnapped = snapRulerSpeed(displayedRaw)
+    val isModified = abs(displayedSnapped - 1.0f) > 0.01f
+    val statusLabel = when {
+        displayedSnapped < 0.99f -> "Замедленная"
+        displayedSnapped > 1.01f -> "Ускоренная"
+        else -> "Обычная"
+    }
+
+    val readoutColor by animateColorAsState(
+        targetValue = if (isModified) accent else textPrimary,
+        animationSpec = tween(durationMillis = 180),
+        label = "speedReadoutColor"
+    )
+
+    val majorLabelStyle = remember {
+        TextStyle(
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum"
+        )
+    }
+    val majorLayouts = remember(textMeasurer, majorLabelStyle) {
+        buildMap {
+            for (i in 0..RULER_TICK_COUNT step 5) {
+                val speedVal = RULER_MIN_SPEED + i * RULER_STEP_SPEED
+                put(i, textMeasurer.measure(formatPlaybackSpeed(snapRulerSpeed(speedVal)), majorLabelStyle))
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Large centered tabular speed readout + status label
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = formatPlaybackSpeed(displayedSnapped),
+                color = readoutColor,
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Bold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1
+            )
+            Text(
+                text = statusLabel,
+                color = if (isModified) accent.copy(alpha = 0.85f) else textSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1
+            )
+        }
+
+        // Tactile horizontal draggable ruler (Spotify / Apple Podcasts style)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(78.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(surfaceElevated)
+                .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(16.dp))
+                .pointerInput(tickSpacingPx) {
+                    var lastNotch = initialSnapped
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            isDragging = true
+                            val startVal = animatedSpeed.value.coerceIn(RULER_MIN_SPEED, RULER_MAX_SPEED)
+                            dragSpeed = startVal
+                            lastNotch = snapRulerSpeed(startVal)
+                            scope.launch { animatedSpeed.snapTo(startVal) }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val nextRaw = (dragSpeed - (dragAmount / tickSpacingPx) * RULER_STEP_SPEED)
+                                .coerceIn(RULER_MIN_SPEED, RULER_MAX_SPEED)
+                            dragSpeed = nextRaw
+                            val nextSnapped = snapRulerSpeed(nextRaw)
+                            if (abs(nextSnapped - lastNotch) >= 0.001f) {
+                                lastNotch = nextSnapped
+                                currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                currentOnSelectSpeed(nextSnapped)
+                            }
+                        },
+                        onDragEnd = {
+                            val endRaw = dragSpeed
+                            val settled = snapRulerSpeed(endRaw)
+                            scope.launch {
+                                animatedSpeed.snapTo(endRaw)
+                                isDragging = false
+                                animatedSpeed.animateTo(
+                                    targetValue = settled,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                            if (abs(settled - lastNotch) >= 0.001f) {
+                                currentOnSelectSpeed(settled)
+                            }
+                        },
+                        onDragCancel = {
+                            val endRaw = dragSpeed
+                            val settled = snapRulerSpeed(endRaw)
+                            scope.launch {
+                                animatedSpeed.snapTo(endRaw)
+                                isDragging = false
+                                animatedSpeed.animateTo(
+                                    targetValue = settled,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val centerX = size.width / 2f
+                val bottomY = size.height - 10.dp.toPx()
+                val majorHeight = 26.dp.toPx()
+                val minorHeight = 13.dp.toPx()
+                val currentStepFloat = (displayedRaw - RULER_MIN_SPEED) / RULER_STEP_SPEED
+                val majorStroke = 2.dp.toPx()
+                val minorStroke = 1.25.dp.toPx()
+                val labelTopY = 12.dp.toPx()
+
+                for (i in 0..RULER_TICK_COUNT) {
+                    val x = centerX + (i - currentStepFloat) * tickSpacingPx
+                    if (x < -tickSpacingPx * 2f || x > size.width + tickSpacingPx * 2f) continue
+
+                    val isMajor = i % 5 == 0
+                    val distFromCenter = abs(x - centerX)
+                    val focus = (1f - (distFromCenter / (size.width * 0.48f))).coerceIn(0f, 1f)
+                    val isNearCenter = distFromCenter < tickSpacingPx * 0.55f
+                    val isNormalTick = i == 10 // 1.0×
+
+                    val tickTopY = bottomY - if (isMajor) majorHeight else minorHeight
+                    val tickColor = when {
+                        isNearCenter -> accent
+                        isNormalTick -> textPrimary.copy(alpha = (0.55f + 0.4f * focus).coerceIn(0f, 1f))
+                        isMajor -> textPrimary.copy(alpha = (0.25f + 0.55f * focus).coerceIn(0f, 1f))
+                        else -> textSecondary.copy(alpha = (0.14f + 0.36f * focus).coerceIn(0f, 1f))
+                    }
+
+                    drawLine(
+                        color = tickColor,
+                        start = Offset(x, tickTopY),
+                        end = Offset(x, bottomY),
+                        strokeWidth = if (isMajor) majorStroke else minorStroke,
+                        cap = StrokeCap.Round
+                    )
+
+                    if (isMajor) {
+                        val layout = majorLayouts[i]
+                        if (layout != null) {
+                            val labelColor = if (isNearCenter) {
+                                accent
+                            } else {
+                                textSecondary.copy(alpha = (0.22f + 0.68f * focus).coerceIn(0f, 1f))
+                            }
+                            drawText(
+                                textLayoutResult = layout,
+                                color = labelColor,
+                                topLeft = Offset(x - layout.size.width / 2f, labelTopY)
+                            )
+                        }
+                    }
+                }
+
+                // Glowing center indicator needle
+                val needleTopY = 30.dp.toPx()
+                val needleBottomY = size.height - 6.dp.toPx()
+                drawLine(
+                    color = accent.copy(alpha = 0.28f),
+                    start = Offset(centerX, needleTopY),
+                    end = Offset(centerX, needleBottomY),
+                    strokeWidth = 8.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = accent,
+                    start = Offset(centerX, needleTopY),
+                    end = Offset(centerX, needleBottomY),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawCircle(
+                    color = accent,
+                    radius = 3.5.dp.toPx(),
+                    center = Offset(centerX, needleTopY - 2.dp.toPx())
+                )
+            }
+
+            // Left & right fade masks
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(44.dp)
+                    .fillMaxHeight()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(surfaceElevated, Color.Transparent)
+                        )
+                    )
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(44.dp)
+                    .fillMaxHeight()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color.Transparent, surfaceElevated)
+                        )
+                    )
+            )
+        }
+
+        // Quick-snap preset pills
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SPEED_PRESETS.forEach { preset ->
+                val isSelected = abs(displayedSnapped - preset) < 0.01f
+                SelectableChip(
+                    label = formatPlaybackSpeed(preset),
+                    selected = isSelected,
+                    modifier = Modifier.weight(1f),
+                    horizontalPadding = 6.dp,
+                    onClick = {
+                        currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isDragging = false
+                        scope.launch {
+                            animatedSpeed.animateTo(
+                                targetValue = preset,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioLowBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                        }
+                        currentOnSelectSpeed(preset)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SelectableChip(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 14.dp
 ) {
     val accent = RezkaColors.AccentRed
     val onAccent = MaterialTheme.colorScheme.onPrimary
     val surfaceElevated = RezkaColors.SurfaceElevated
     val borderColor = RezkaColors.Border
     val textSecondary = RezkaColors.TextSecondary
-    val bg = if (selected) accent else surfaceElevated
-    val border = if (selected) accent else borderColor
+    val bg by animateColorAsState(
+        targetValue = if (selected) accent else surfaceElevated,
+        animationSpec = tween(durationMillis = 180),
+        label = "chipBg"
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) accent else borderColor,
+        animationSpec = tween(durationMillis = 180),
+        label = "chipBorder"
+    )
     val textColor = if (selected) onAccent else textSecondary
     Box(
-        modifier = Modifier
+        modifier = modifier
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
             .border(BorderStroke(1.dp, border), RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = horizontalPadding, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -543,6 +884,7 @@ private fun SelectableChip(
             color = textColor,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            style = TextStyle(fontFeatureSettings = "tnum"),
             maxLines = 1
         )
     }
@@ -562,14 +904,81 @@ private fun SheetOptionRow(
     val surfaceElevated = RezkaColors.SurfaceElevated
     val textPrimary = RezkaColors.TextPrimary
     val gold = RezkaColors.Gold
-    val bgColor = if (selected) accent.copy(alpha = 0.16f) else surfaceElevated
-    val borderColor = if (selected) accent.copy(alpha = 0.5f) else Color.Transparent
+
+    // Quartr liquid-glass radial glow sweep + spring check pop on false -> true transition
+    var wasSelected by remember { mutableStateOf(selected) }
+    val pulseProgress = remember { Animatable(0f) }
+    val checkScale = remember { Animatable(if (selected) 1f else 0f) }
+
+    LaunchedEffect(selected) {
+        if (selected && !wasSelected) {
+            pulseProgress.snapTo(0f)
+            checkScale.snapTo(0.35f)
+            launch {
+                pulseProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
+                )
+            }
+            launch {
+                checkScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                )
+            }
+        } else if (selected) {
+            checkScale.snapTo(1f)
+        } else {
+            pulseProgress.snapTo(0f)
+            checkScale.snapTo(0f)
+        }
+        wasSelected = selected
+    }
+
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) accent.copy(alpha = 0.16f) else surfaceElevated,
+        animationSpec = tween(durationMillis = 220),
+        label = "sheetRowBg"
+    )
+    val pulseValue = pulseProgress.value
+    val pulseActive = pulseValue > 0f && pulseValue < 1f
+    val borderColor = if (selected) {
+        val flash = if (pulseActive) (1f - pulseValue) * 0.4f else 0f
+        accent.copy(alpha = (0.5f + flash).coerceIn(0f, 0.95f))
+    } else {
+        Color.Transparent
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.5f)
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
+            .drawBehind {
+                val p = pulseProgress.value
+                if (p > 0f && p < 1f) {
+                    val w = size.width
+                    val h = size.height
+                    val radius = w.coerceAtLeast(h) * (0.35f + 0.85f * p)
+                    val center = Offset(w * (0.18f + 0.64f * p), h * 0.5f)
+                    val fade = 1f - p
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.34f * fade),
+                                Color.White.copy(alpha = 0.18f * fade),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = radius
+                        )
+                    )
+                }
+            }
             .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
@@ -607,7 +1016,14 @@ private fun SheetOptionRow(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = "Выбрано",
                 tint = accent,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier
+                    .size(20.dp)
+                    .graphicsLayer {
+                        val s = checkScale.value
+                        scaleX = s
+                        scaleY = s
+                        alpha = s.coerceIn(0f, 1f)
+                    }
             )
         }
     }

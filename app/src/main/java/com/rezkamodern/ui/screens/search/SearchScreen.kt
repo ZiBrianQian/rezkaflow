@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.History
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
 import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -59,14 +61,17 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -82,6 +87,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,6 +99,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.rezkamodern.di.AppContainer
+import com.rezkamodern.domain.model.CatalogSort
 import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.FilmType
@@ -98,9 +107,12 @@ import com.rezkamodern.domain.model.OfflineEpisodeRef
 import com.rezkamodern.player.PlayerActivity
 import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.components.AmbientAuroraBackground
+import com.rezkamodern.ui.components.CinemaRouletteSheet
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
+import com.rezkamodern.ui.components.LocalDockAmbientColor
+import com.rezkamodern.ui.components.LocalRouletteRequest
 import com.rezkamodern.ui.components.QuickPreviewSheet
 import com.rezkamodern.ui.components.RatingBadge
 import com.rezkamodern.ui.components.ShimmerFilmGrid
@@ -146,13 +158,61 @@ fun SearchScreen(
     val coroutineScope = rememberCoroutineScope()
     val adaptive = LocalAdaptiveSpec.current
     val navigateToFilm = LocalNavigateToFilm.current
+    val dockAmbient = LocalDockAmbientColor.current
+    val rouletteRequest = LocalRouletteRequest.current
     val columns = adaptive.gridColumns
     val horizontalPadding = adaptive.horizontalPadding
     val dockBottomPadding = LocalNavDockBottomPadding.current
     val gridState = rememberLazyGridState()
     var previewFilm by remember { mutableStateOf<FilmItem?>(null) }
+    var lastHandledRouletteRequest by remember { mutableIntStateOf(rouletteRequest?.value ?: 0) }
+    var showRoulette by remember { mutableStateOf(false) }
+    var roulettePopularFilms by remember { mutableStateOf<List<FilmItem>>(emptyList()) }
+    var isLoadingRoulette by remember { mutableStateOf(false) }
+    var rouletteFetchAttempted by remember { mutableStateOf(false) }
     val bgColor = RezkaUiPalette.Background
+    val surfaceColor = RezkaUiPalette.Surface
+    val elevatedColor = RezkaUiPalette.Elevated
+    val borderColor = RezkaUiPalette.Border
     val accentColor = RezkaUiPalette.Accent
+    val textPrimary = RezkaUiPalette.TextPrimary
+    val textSecondary = RezkaUiPalette.TextSecondary
+
+    LaunchedEffect(dockAmbient, accentColor) {
+        dockAmbient?.value = accentColor
+    }
+
+    LaunchedEffect(rouletteRequest?.value) {
+        val current = rouletteRequest?.value ?: return@LaunchedEffect
+        if (current > lastHandledRouletteRequest) {
+            lastHandledRouletteRequest = current
+            focusManager.clearFocus()
+            showRoulette = true
+        }
+    }
+
+    LaunchedEffect(showRoulette) {
+        if (!showRoulette) {
+            rouletteFetchAttempted = false
+            return@LaunchedEffect
+        }
+        if (displayedResults.isNotEmpty() || roulettePopularFilms.isNotEmpty() || rouletteFetchAttempted) {
+            return@LaunchedEffect
+        }
+        isLoadingRoulette = true
+        try {
+            container.repository.getCatalog(
+                page = 1,
+                sort = CatalogSort.POPULAR,
+                type = FilmType.ALL
+            ).onSuccess { fetched ->
+                roulettePopularFilms = fetched
+            }
+        } finally {
+            isLoadingRoulette = false
+            rouletteFetchAttempted = true
+        }
+    }
 
     val playOffline: (DownloadTaskInfo) -> Unit = { task ->
         val localUri = task.contentUri ?: task.localFilePath
@@ -388,6 +448,80 @@ fun SearchScreen(
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "cinema_roulette_card") {
+                            val cardShape = RoundedCornerShape(16.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bounceClick(
+                                        scaleDown = 0.97f,
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            showRoulette = true
+                                        }
+                                    )
+                                    .clip(cardShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(
+                                                accentColor.copy(alpha = 0.20f),
+                                                surfaceColor
+                                            )
+                                        )
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = accentColor.copy(alpha = 0.42f),
+                                        shape = cardShape
+                                    )
+                                    .semantics { role = Role.Button }
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(accentColor.copy(alpha = 0.18f))
+                                        .border(1.dp, accentColor.copy(alpha = 0.36f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Casino,
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Кино-рулетка",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textPrimary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Не знаете что посмотреть? Крутите барабан",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.PlayArrow,
+                                    contentDescription = "Открыть кино-рулетку",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
 
@@ -723,6 +857,66 @@ fun SearchScreen(
             onDismiss = { previewFilm = null }
         )
     }
+
+    if (showRoulette) {
+        val activeRouletteFilms = if (displayedResults.isNotEmpty()) {
+            displayedResults
+        } else {
+            roulettePopularFilms
+        }
+        val waitingForPopularFetch = activeRouletteFilms.isEmpty() &&
+            (isLoadingRoulette || !rouletteFetchAttempted)
+
+        if (waitingForPopularFetch) {
+            val loadingSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showRoulette = false },
+                sheetState = loadingSheetState,
+                sheetMaxWidth = 680.dp,
+                containerColor = surfaceColor,
+                contentColor = textPrimary,
+                dragHandle = {
+                    BottomSheetDefaults.DragHandle(color = textSecondary.copy(alpha = 0.45f))
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = accentColor,
+                        modifier = Modifier.size(32.dp),
+                        strokeWidth = 3.dp
+                    )
+                    Text(
+                        text = "Подбираем фильмы для рулетки...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = textSecondary
+                    )
+                }
+            }
+        } else {
+            CinemaRouletteSheet(
+                films = activeRouletteFilms,
+                bookmarkedUrls = localBookmarkUrls,
+                onWatch = { film ->
+                    showRoulette = false
+                    focusManager.clearFocus()
+                    navigateToFilm(film, film.url, "")
+                },
+                onOpenDetail = { film ->
+                    showRoulette = false
+                    focusManager.clearFocus()
+                    navigateToFilm(film, film.url, "")
+                },
+                onToggleBookmark = viewModel::toggleLocalBookmark,
+                onDismiss = { showRoulette = false }
+            )
+        }
+    }
 }
 
 @Composable
@@ -956,10 +1150,10 @@ private fun SearchSuggestionRow(
         val cardShape = RoundedCornerShape(12.dp)
         Modifier
             .fillMaxWidth()
+            .bounceClick(scaleDown = 0.97f, onClick = onClick)
             .clip(cardShape)
             .background(RezkaUiPalette.Surface)
             .border(1.dp, RezkaUiPalette.Border, cardShape)
-            .bounceClick(scaleDown = 0.97f, onClick = onClick)
             .padding(10.dp)
     } else {
         Modifier

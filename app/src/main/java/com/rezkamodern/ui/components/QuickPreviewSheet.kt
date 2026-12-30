@@ -23,8 +23,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -287,7 +285,12 @@ fun QuickPreviewSheet(
                                     .graphicsLayer {
                                         scaleX = bookmarkScale
                                         scaleY = bookmarkScale
-                                    },
+                                    }
+                                    .liquidGlassPulse(
+                                        selected = isBookmarked,
+                                        accentColor = RezkaColors.AccentRed,
+                                        cornerRadius = 12.dp
+                                    ),
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(
                                     1.dp,
@@ -298,14 +301,10 @@ fun QuickPreviewSheet(
                                     contentColor = bookmarkContent
                                 )
                             ) {
-                                Icon(
-                                    imageVector = if (isBookmarked) {
-                                        Icons.Rounded.Bookmark
-                                    } else {
-                                        Icons.Rounded.BookmarkBorder
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                MorphingWatchlistIcon(
+                                    isSaved = isBookmarked,
+                                    tint = bookmarkContent,
+                                    size = 18.dp
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(

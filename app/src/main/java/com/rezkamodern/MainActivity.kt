@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rezkamodern.data.prefs.UserSettings
 import com.rezkamodern.domain.model.ThemeMode
+import com.rezkamodern.ui.components.LocalMotionPreferences
+import com.rezkamodern.ui.components.MotionPreferences
 import com.rezkamodern.ui.navigation.RezkaNavHost
 import com.rezkamodern.ui.theme.RezkaFlowTheme
 
@@ -63,13 +66,20 @@ class MainActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 accentColorKey = settings.accentColorKey
             ) {
-                RezkaNavHost(
-                    container = container,
-                    pendingRoute = pendingRoute,
-                    onPendingRouteConsumed = { pendingRoute = null },
-                    pendingFilmUrl = pendingFilmUrl,
-                    onPendingFilmUrlConsumed = { pendingFilmUrl = null }
-                )
+                CompositionLocalProvider(
+                    LocalMotionPreferences provides MotionPreferences(
+                        gyroEffectsEnabled = settings.gyroEffectsEnabled,
+                        reducedMotion = settings.reducedMotion
+                    )
+                ) {
+                    RezkaNavHost(
+                        container = container,
+                        pendingRoute = pendingRoute,
+                        onPendingRouteConsumed = { pendingRoute = null },
+                        pendingFilmUrl = pendingFilmUrl,
+                        onPendingFilmUrlConsumed = { pendingFilmUrl = null }
+                    )
+                }
             }
         }
     }

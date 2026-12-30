@@ -140,4 +140,50 @@ class PlayerGestureMathTest {
         assertEquals("00:00", formatRemainingTimeMs(positionMs = 15_000L, durationMs = 0L))
         assertEquals("-01:30", formatRemainingTimeMs(positionMs = -5_000L, durationMs = 90_000L))
     }
+
+    @Test
+    fun computeHoldSlideSpeed_stepsInQuarterIncrementsAndClampsBounds() {
+        assertEquals(2.0f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = 0f, pxPerStep = 44f), 0.0001f)
+        assertEquals(2.0f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = 10f, pxPerStep = 44f), 0.0001f)
+        assertEquals(2.0f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = -10f, pxPerStep = 44f), 0.0001f)
+        assertEquals(2.25f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = 44f, pxPerStep = 44f), 0.0001f)
+        assertEquals(2.5f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = 88f, pxPerStep = 44f), 0.0001f)
+        assertEquals(1.75f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = -44f, pxPerStep = 44f), 0.0001f)
+        assertEquals(1.25f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = -132f, pxPerStep = 44f), 0.0001f)
+        // Clamping beyond bounds
+        assertEquals(3.0f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = 500f, pxPerStep = 44f), 0.0001f)
+        assertEquals(1.25f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = -500f, pxPerStep = 44f), 0.0001f)
+        // Half-step boundary rounds cleanly
+        assertEquals(2.25f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = 25f, pxPerStep = 44f), 0.0001f)
+        assertEquals(1.75f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = -25f, pxPerStep = 44f), 0.0001f)
+        // Alternate anchor & invalid inputs
+        assertEquals(2.0f, computeHoldSlideSpeed(anchorSpeed = 1.75f, dragDxPx = 44f, pxPerStep = 44f), 0.0001f)
+        assertEquals(2.0f, computeHoldSlideSpeed(anchorSpeed = 2.0f, dragDxPx = 100f, pxPerStep = 0f), 0.0001f)
+        assertEquals(2.0f, computeHoldSlideSpeed(anchorSpeed = Float.NaN, dragDxPx = 0f, pxPerStep = 44f), 0.0001f)
+        assertEquals(1.5f, computeHoldSlideSpeed(anchorSpeed = 1.5f, dragDxPx = Float.NaN, pxPerStep = 44f), 0.0001f)
+    }
+
+    @Test
+    fun snapRulerSpeed_snapsToNearestFiveHundredthsAndClampsRange() {
+        assertEquals(0.5f, snapRulerSpeed(0.5f), 0.0001f)
+        assertEquals(0.75f, snapRulerSpeed(0.75f), 0.0001f)
+        assertEquals(1.0f, snapRulerSpeed(1.0f), 0.0001f)
+        assertEquals(1.25f, snapRulerSpeed(1.25f), 0.0001f)
+        assertEquals(1.5f, snapRulerSpeed(1.5f), 0.0001f)
+        assertEquals(2.0f, snapRulerSpeed(2.0f), 0.0001f)
+        assertEquals(2.5f, snapRulerSpeed(2.5f), 0.0001f)
+        // Nearest 0.05 rounding
+        assertEquals(1.2f, snapRulerSpeed(1.22f), 0.0001f)
+        assertEquals(1.25f, snapRulerSpeed(1.23f), 0.0001f)
+        assertEquals(0.5f, snapRulerSpeed(0.524f), 0.0001f)
+        assertEquals(0.55f, snapRulerSpeed(0.526f), 0.0001f)
+        assertEquals(2.0f, snapRulerSpeed(1.98f), 0.0001f)
+        // Clamping & non-finite fallback
+        assertEquals(0.5f, snapRulerSpeed(0.1f), 0.0001f)
+        assertEquals(0.5f, snapRulerSpeed(-2.0f), 0.0001f)
+        assertEquals(2.5f, snapRulerSpeed(3.4f), 0.0001f)
+        assertEquals(1.0f, snapRulerSpeed(Float.NaN), 0.0001f)
+        assertEquals(1.0f, snapRulerSpeed(Float.POSITIVE_INFINITY), 0.0001f)
+        assertEquals(1.0f, snapRulerSpeed(Float.NEGATIVE_INFINITY), 0.0001f)
+    }
 }

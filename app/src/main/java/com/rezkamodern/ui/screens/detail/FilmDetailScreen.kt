@@ -15,12 +15,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -63,8 +60,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -115,7 +110,6 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -128,6 +122,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -158,12 +154,20 @@ import com.rezkamodern.domain.model.WatchProgressInfo
 import com.rezkamodern.player.PlayerActivity
 import com.rezkamodern.ui.components.AmbientAuroraBackground
 import com.rezkamodern.ui.components.BookmarkSparkleOverlay
+import com.rezkamodern.ui.components.DeviceTilt
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
+import com.rezkamodern.ui.components.GyroGlossGlareOverlay
+import com.rezkamodern.ui.components.LocalDockAmbientColor
+import com.rezkamodern.ui.components.MorphingWatchlistIcon
+import com.rezkamodern.ui.components.PullDownToDismissContainer
 import com.rezkamodern.ui.components.RatingBadge
 import com.rezkamodern.ui.components.ShimmerBox
 import com.rezkamodern.ui.components.ShimmerSheenOverlay
 import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.components.gyroBackdropParallax
+import com.rezkamodern.ui.components.gyroPosterTilt
+import com.rezkamodern.ui.components.rememberDeviceTiltState
 import com.rezkamodern.ui.components.rezkaSharedPoster
 import com.rezkamodern.ui.navigation.AdaptiveSpec
 import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
@@ -174,7 +178,6 @@ import com.rezkamodern.ui.navigation.formatDurationMs
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import com.rezkamodern.ui.theme.PosterColorExtractor
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -224,6 +227,11 @@ fun FilmDetailScreen(
         else -> ""
     }
     val posterGlow = rememberPosterAccentGlow(activePosterUrl)
+    val animatedGlowColor = posterGlow.color
+    val dockAmbient = LocalDockAmbientColor.current
+    LaunchedEffect(animatedGlowColor, dockAmbient) {
+        dockAmbient?.value = animatedGlowColor
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -245,6 +253,7 @@ fun FilmDetailScreen(
     var expandCollection by rememberSaveable { mutableStateOf(false) }
     var showBookmarksDialog by rememberSaveable { mutableStateOf(false) }
     var showPosterLightbox by rememberSaveable { mutableStateOf(false) }
+    val tilt by rememberDeviceTiltState(enabled = !showPosterLightbox)
     var bookmarkPopTrigger by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val showStickyTopBar by remember {
@@ -317,81 +326,11 @@ fun FilmDetailScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            val isPreviewState = state.isLoading && previewFilm != null
+            val isLoadedState = !state.isLoading && state.errorMessage == null && state.details != null
             when {
-                state.isLoading && previewFilm != null -> {
-                    if (adaptive.isExpanded) {
-                        FoldPreviewMasterDetail(
-                            previewFilm = previewFilm,
-                            adaptive = adaptive,
-                            glowColor = posterGlow.color,
-                            sharedPosterKey = sharedPosterKey,
-                            statusBarTop = statusBarTop,
-                            onPosterBitmap = posterGlow.onBitmap,
-                            onBack = onBack
-                        )
-                    } else {
-                        PhonePreviewDetail(
-                            previewFilm = previewFilm,
-                            glowColor = posterGlow.color,
-                            sharedPosterKey = sharedPosterKey,
-                            onPosterBitmap = posterGlow.onBitmap,
-                            onBack = onBack
-                        )
-                    }
-                }
-
-                state.isLoading -> {
-                    DetailLoadingSkeleton(onBack = onBack)
-                }
-
-                state.errorMessage != null || state.details == null -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                    ) {
-                        IconButton(
-                            onClick = onBack,
-                            modifier = Modifier.padding(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                contentDescription = "Назад",
-                                tint = RezkaUiPalette.TextPrimary
-                            )
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 24.dp),
-                            verticalArrangement = Arrangement.Center,
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            ErrorState(
-                                message = state.errorMessage ?: "Ошибка загрузки",
-                                onRetry = { viewModel.loadDetails(forceRefresh = true) },
-                                secondaryActionLabel = if (state.isSwitchingMirror) {
-                                    "Подбор зеркала..."
-                                } else {
-                                    "Подобрать зеркало"
-                                },
-                                onSecondaryAction = { viewModel.autoSwitchMirror() },
-                                modifier = Modifier
-                                    .widthIn(max = 520.dp)
-                                    .fillMaxWidth()
-                            )
-                            TextButton(onClick = onOpenSettings) {
-                                Text(
-                                    text = "Выбрать зеркало вручную",
-                                    color = RezkaUiPalette.TextSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-
-                else -> {
-                    val details = state.details!!
+                isPreviewState || isLoadedState -> {
+                    val details = if (isLoadedState) state.details else null
                     val hasAnyCloudBookmark = state.bookmarks.any { it.isChecked }
                     val isBookmarkedAny = state.isLocallyBookmarked || hasAnyCloudBookmark
                     val offlineCompletedCount = state.filmDownloads.count {
@@ -414,198 +353,236 @@ fun FilmDetailScreen(
                         }
                     }
                     val onShareAction: () -> Unit = {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, details.title)
-                            putExtra(Intent.EXTRA_TEXT, "${details.title}\n${details.url}")
-                        }
-                        try {
-                            context.startActivity(Intent.createChooser(shareIntent, "Поделиться"))
-                        } catch (_: ActivityNotFoundException) {
+                        if (details != null) {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, details.title)
+                                putExtra(Intent.EXTRA_TEXT, "${details.title}\n${details.url}")
+                            }
+                            try {
+                                context.startActivity(Intent.createChooser(shareIntent, "Поделиться"))
+                            } catch (_: ActivityNotFoundException) {
+                            }
                         }
                     }
                     val onDownloadAction: () -> Unit = {
                         viewModel.openStreamPicker(StreamPickerMode.DOWNLOAD)
                     }
 
-                    if (adaptive.isExpanded) {
-                        // True Two-Pane Cinema Master-Detail on Unfolded Fold / Tablet
-                        DetailFullBleedBackdrop(
-                            backdropUrl = activeBackdropUrl,
-                            glowColor = posterGlow.color
-                        )
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            FoldDetailLeftPane(
-                                details = details,
-                                posterUrl = activePosterUrl,
-                                state = state,
-                                adaptive = adaptive,
-                                glowColor = posterGlow.color,
-                                sharedPosterKey = sharedPosterKey,
-                                offlineCompletedCount = offlineCompletedCount,
-                                activeFilmDownloads = nonCompletedDownloads,
-                                isBookmarkedAny = isBookmarkedAny,
-                                bookmarkPopTrigger = bookmarkPopTrigger,
-                                onPosterBitmap = posterGlow.onBitmap,
-                                onBack = onBack,
-                                onOpenDownloads = onOpenDownloads,
-                                onPosterClick = { showPosterLightbox = true },
-                                onWatchClick = viewModel::resumePrimary,
-                                onDownloadClick = onDownloadAction,
-                                onBookmarkClick = onBookmarkAction,
-                                onTrailerClick = viewModel::loadTrailer,
-                                onShareClick = onShareAction
-                            )
+                    PullDownToDismissContainer(
+                        enabled = !showPosterLightbox && state.pickerMode == null,
+                        onDismiss = onBack,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (isPreviewState) {
+                                if (adaptive.isExpanded) {
+                                    FoldPreviewMasterDetail(
+                                        previewFilm = previewFilm,
+                                        adaptive = adaptive,
+                                        glowColor = animatedGlowColor,
+                                        tilt = tilt,
+                                        sharedPosterKey = sharedPosterKey,
+                                        statusBarTop = statusBarTop,
+                                        onPosterBitmap = posterGlow.onBitmap,
+                                        onBack = onBack
+                                    )
+                                } else {
+                                    PhonePreviewDetail(
+                                        previewFilm = previewFilm,
+                                        glowColor = animatedGlowColor,
+                                        tilt = tilt,
+                                        sharedPosterKey = sharedPosterKey,
+                                        onPosterBitmap = posterGlow.onBitmap,
+                                        onBack = onBack
+                                    )
+                                }
+                            } else if (details != null) {
+                                if (adaptive.isExpanded) {
+                                    // True Two-Pane Cinema Master-Detail on Unfolded Fold / Tablet
+                                    DetailFullBleedBackdrop(
+                                        backdropUrl = activeBackdropUrl,
+                                        glowColor = animatedGlowColor,
+                                        tilt = tilt
+                                    )
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        FoldDetailLeftPane(
+                                            details = details,
+                                            posterUrl = activePosterUrl,
+                                            state = state,
+                                            adaptive = adaptive,
+                                            glowColor = animatedGlowColor,
+                                            tilt = tilt,
+                                            sharedPosterKey = sharedPosterKey,
+                                            offlineCompletedCount = offlineCompletedCount,
+                                            activeFilmDownloads = nonCompletedDownloads,
+                                            isBookmarkedAny = isBookmarkedAny,
+                                            bookmarkPopTrigger = bookmarkPopTrigger,
+                                            onPosterBitmap = posterGlow.onBitmap,
+                                            onBack = onBack,
+                                            onOpenDownloads = onOpenDownloads,
+                                            onPosterClick = { showPosterLightbox = true },
+                                            onWatchClick = viewModel::resumePrimary,
+                                            onDownloadClick = onDownloadAction,
+                                            onBookmarkClick = onBookmarkAction,
+                                            onTrailerClick = viewModel::loadTrailer,
+                                            onShareClick = onShareAction
+                                        )
 
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                contentPadding = PaddingValues(
-                                    top = statusBarTop + 16.dp,
-                                    bottom = 36.dp,
-                                    start = 8.dp,
-                                    end = 20.dp
-                                )
-                            ) {
-                                detailBodyItems(
-                                    details = details,
-                                    state = state,
-                                    nonCompletedDownloads = nonCompletedDownloads,
-                                    expandDescription = expandDescription,
-                                    expandSchedule = expandSchedule,
-                                    expandCollection = expandCollection,
-                                    horizontalPadding = 0.dp,
-                                    relatedCardWidth = 128.dp,
-                                    onToggleDescription = { expandDescription = !expandDescription },
-                                    onToggleSchedule = { expandSchedule = !expandSchedule },
-                                    onToggleCollection = { expandCollection = !expandCollection },
-                                    onOpenDownloads = onOpenDownloads,
-                                    onPauseDownload = viewModel::pauseDownload,
-                                    onResumeDownload = viewModel::resumeDownload,
-                                    onRetryDownload = viewModel::retryDownload,
-                                    onCancelDownload = viewModel::cancelDownload,
-                                    onOpenBrowse = onOpenBrowse,
-                                    onSelectVoice = { voice ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.selectVoice(voice)
-                                    },
-                                    onSelectSeason = { seasonId ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.selectSeason(seasonId)
-                                    },
-                                    onPlayEpisode = { seasonId, episodeId ->
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        viewModel.playInlineEpisode(seasonId, episodeId)
-                                    },
-                                    onRetryStreams = viewModel::retryStreams,
-                                    onOpenDownloadPicker = onDownloadAction,
-                                    onFilmClick = onFilmClick,
-                                    onRelatedFilmClick = { film, key ->
-                                        navigateToFilm(film, film.url, key)
-                                    },
-                                    onLoadMoreComments = viewModel::loadMoreComments
-                                )
-                            }
-                        }
-                    } else {
-                        // Upgraded Phone Vertical Cinema Layout
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(bottom = 36.dp)
-                        ) {
-                            item(key = "hero") {
-                                HeroSection(
-                                    details = details,
-                                    posterUrl = activePosterUrl,
-                                    backdropUrl = activeBackdropUrl,
-                                    state = state,
-                                    glowColor = posterGlow.color,
-                                    sharedPosterKey = sharedPosterKey,
-                                    heroScrollOffsetProvider = {
-                                        if (listState.firstVisibleItemIndex == 0) {
-                                            listState.firstVisibleItemScrollOffset
-                                        } else {
-                                            0
+                                        LazyColumn(
+                                            state = listState,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight(),
+                                            contentPadding = PaddingValues(
+                                                top = statusBarTop + 16.dp,
+                                                bottom = 36.dp,
+                                                start = 8.dp,
+                                                end = 20.dp
+                                            )
+                                        ) {
+                                            detailBodyItems(
+                                                details = details,
+                                                state = state,
+                                                nonCompletedDownloads = nonCompletedDownloads,
+                                                expandDescription = expandDescription,
+                                                expandSchedule = expandSchedule,
+                                                expandCollection = expandCollection,
+                                                horizontalPadding = 0.dp,
+                                                relatedCardWidth = 128.dp,
+                                                onToggleDescription = { expandDescription = !expandDescription },
+                                                onToggleSchedule = { expandSchedule = !expandSchedule },
+                                                onToggleCollection = { expandCollection = !expandCollection },
+                                                onOpenDownloads = onOpenDownloads,
+                                                onPauseDownload = viewModel::pauseDownload,
+                                                onResumeDownload = viewModel::resumeDownload,
+                                                onRetryDownload = viewModel::retryDownload,
+                                                onCancelDownload = viewModel::cancelDownload,
+                                                onOpenBrowse = onOpenBrowse,
+                                                onSelectVoice = { voice ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.selectVoice(voice)
+                                                },
+                                                onSelectSeason = { seasonId ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.selectSeason(seasonId)
+                                                },
+                                                onPlayEpisode = { seasonId, episodeId ->
+                                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    viewModel.playInlineEpisode(seasonId, episodeId)
+                                                },
+                                                onRetryStreams = viewModel::retryStreams,
+                                                onOpenDownloadPicker = onDownloadAction,
+                                                onFilmClick = onFilmClick,
+                                                onRelatedFilmClick = { film, key ->
+                                                    navigateToFilm(film, film.url, key)
+                                                },
+                                                onLoadMoreComments = viewModel::loadMoreComments
+                                            )
                                         }
-                                    },
-                                    offlineCompletedCount = offlineCompletedCount,
-                                    activeFilmDownloads = nonCompletedDownloads,
-                                    isBookmarkedAny = isBookmarkedAny,
-                                    bookmarkPopTrigger = bookmarkPopTrigger,
-                                    onPosterBitmap = posterGlow.onBitmap,
-                                    onBack = onBack,
-                                    onOpenDownloads = onOpenDownloads,
-                                    onPosterClick = { showPosterLightbox = true },
-                                    onWatchClick = viewModel::resumePrimary,
-                                    onDownloadClick = onDownloadAction,
-                                    onBookmarkClick = onBookmarkAction,
-                                    onTrailerClick = viewModel::loadTrailer,
-                                    onShareClick = onShareAction
-                                )
+                                    }
+                                } else {
+                                    // Upgraded Phone Vertical Cinema Layout
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(bottom = 36.dp)
+                                    ) {
+                                        item(key = "hero") {
+                                            HeroSection(
+                                                details = details,
+                                                posterUrl = activePosterUrl,
+                                                backdropUrl = activeBackdropUrl,
+                                                state = state,
+                                                glowColor = animatedGlowColor,
+                                                tilt = tilt,
+                                                sharedPosterKey = sharedPosterKey,
+                                                heroScrollOffsetProvider = {
+                                                    if (listState.firstVisibleItemIndex == 0) {
+                                                        listState.firstVisibleItemScrollOffset
+                                                    } else {
+                                                        0
+                                                    }
+                                                },
+                                                offlineCompletedCount = offlineCompletedCount,
+                                                activeFilmDownloads = nonCompletedDownloads,
+                                                isBookmarkedAny = isBookmarkedAny,
+                                                bookmarkPopTrigger = bookmarkPopTrigger,
+                                                onPosterBitmap = posterGlow.onBitmap,
+                                                onBack = onBack,
+                                                onOpenDownloads = onOpenDownloads,
+                                                onPosterClick = { showPosterLightbox = true },
+                                                onWatchClick = viewModel::resumePrimary,
+                                                onDownloadClick = onDownloadAction,
+                                                onBookmarkClick = onBookmarkAction,
+                                                onTrailerClick = viewModel::loadTrailer,
+                                                onShareClick = onShareAction
+                                            )
+                                        }
+
+                                        detailBodyItems(
+                                            details = details,
+                                            state = state,
+                                            nonCompletedDownloads = nonCompletedDownloads,
+                                            expandDescription = expandDescription,
+                                            expandSchedule = expandSchedule,
+                                            expandCollection = expandCollection,
+                                            horizontalPadding = 16.dp,
+                                            relatedCardWidth = 122.dp,
+                                            onToggleDescription = { expandDescription = !expandDescription },
+                                            onToggleSchedule = { expandSchedule = !expandSchedule },
+                                            onToggleCollection = { expandCollection = !expandCollection },
+                                            onOpenDownloads = onOpenDownloads,
+                                            onPauseDownload = viewModel::pauseDownload,
+                                            onResumeDownload = viewModel::resumeDownload,
+                                            onRetryDownload = viewModel::retryDownload,
+                                            onCancelDownload = viewModel::cancelDownload,
+                                            onOpenBrowse = onOpenBrowse,
+                                            onSelectVoice = { voice ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.selectVoice(voice)
+                                            },
+                                            onSelectSeason = { seasonId ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.selectSeason(seasonId)
+                                            },
+                                            onPlayEpisode = { seasonId, episodeId ->
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                viewModel.playInlineEpisode(seasonId, episodeId)
+                                            },
+                                            onRetryStreams = viewModel::retryStreams,
+                                            onOpenDownloadPicker = onDownloadAction,
+                                            onFilmClick = onFilmClick,
+                                            onRelatedFilmClick = { film, key ->
+                                                navigateToFilm(film, film.url, key)
+                                            },
+                                            onLoadMoreComments = viewModel::loadMoreComments
+                                        )
+                                    }
+
+                                    // Scroll-driven collapsing sticky top bar (Phone only)
+                                    AnimatedVisibility(
+                                        visible = showStickyTopBar,
+                                        enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
+                                        exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 3 },
+                                        modifier = Modifier.align(Alignment.TopCenter)
+                                    ) {
+                                        CollapsingDetailTopBar(
+                                            title = details.title,
+                                            isBookmarked = isBookmarkedAny,
+                                            isPendingRelease = details.isPendingRelease,
+                                            onBack = onBack,
+                                            onBookmarkClick = onBookmarkAction,
+                                            onWatchClick = viewModel::resumePrimary
+                                        )
+                                    }
+                                }
                             }
-
-                            detailBodyItems(
-                                details = details,
-                                state = state,
-                                nonCompletedDownloads = nonCompletedDownloads,
-                                expandDescription = expandDescription,
-                                expandSchedule = expandSchedule,
-                                expandCollection = expandCollection,
-                                horizontalPadding = 16.dp,
-                                relatedCardWidth = 122.dp,
-                                onToggleDescription = { expandDescription = !expandDescription },
-                                onToggleSchedule = { expandSchedule = !expandSchedule },
-                                onToggleCollection = { expandCollection = !expandCollection },
-                                onOpenDownloads = onOpenDownloads,
-                                onPauseDownload = viewModel::pauseDownload,
-                                onResumeDownload = viewModel::resumeDownload,
-                                onRetryDownload = viewModel::retryDownload,
-                                onCancelDownload = viewModel::cancelDownload,
-                                onOpenBrowse = onOpenBrowse,
-                                onSelectVoice = { voice ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.selectVoice(voice)
-                                },
-                                onSelectSeason = { seasonId ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.selectSeason(seasonId)
-                                },
-                                onPlayEpisode = { seasonId, episodeId ->
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    viewModel.playInlineEpisode(seasonId, episodeId)
-                                },
-                                onRetryStreams = viewModel::retryStreams,
-                                onOpenDownloadPicker = onDownloadAction,
-                                onFilmClick = onFilmClick,
-                                onRelatedFilmClick = { film, key ->
-                                    navigateToFilm(film, film.url, key)
-                                },
-                                onLoadMoreComments = viewModel::loadMoreComments
-                            )
-                        }
-
-                        // Scroll-driven collapsing sticky top bar (Phone only)
-                        AnimatedVisibility(
-                            visible = showStickyTopBar,
-                            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
-                            exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 3 },
-                            modifier = Modifier.align(Alignment.TopCenter)
-                        ) {
-                            CollapsingDetailTopBar(
-                                title = details.title,
-                                isBookmarked = isBookmarkedAny,
-                                isPendingRelease = details.isPendingRelease,
-                                onBack = onBack,
-                                onBookmarkClick = onBookmarkAction,
-                                onWatchClick = viewModel::resumePrimary
-                            )
                         }
                     }
 
-                    // Fullscreen zoomable poster lightbox (must NOT use rezkaSharedPoster)
+                    if (isLoadedState && details != null) {
+                        // Fullscreen zoomable poster lightbox (must NOT use rezkaSharedPoster)
                     if (showPosterLightbox) {
                         PosterLightboxDialog(
                             imageUrl = activeBackdropUrl,
@@ -781,6 +758,57 @@ fun FilmDetailScreen(
                                 }
                             }
                         )
+                        }
+                    }
+                }
+
+                state.isLoading -> {
+                    DetailLoadingSkeleton(onBack = onBack)
+                }
+
+                else -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.padding(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Назад",
+                                tint = RezkaUiPalette.TextPrimary
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            ErrorState(
+                                message = state.errorMessage ?: "Ошибка загрузки",
+                                onRetry = { viewModel.loadDetails(forceRefresh = true) },
+                                secondaryActionLabel = if (state.isSwitchingMirror) {
+                                    "Подбор зеркала..."
+                                } else {
+                                    "Подобрать зеркало"
+                                },
+                                onSecondaryAction = { viewModel.autoSwitchMirror() },
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .fillMaxWidth()
+                            )
+                            TextButton(onClick = onOpenSettings) {
+                                Text(
+                                    text = "Выбрать зеркало вручную",
+                                    color = RezkaUiPalette.TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1386,6 +1414,8 @@ private fun CollapsingDetailTopBar(
     val border = RezkaUiPalette.Border
     val textPrimary = RezkaUiPalette.TextPrimary
     val textSecondary = RezkaUiPalette.TextSecondary
+    var localSparkleTrigger by remember { mutableIntStateOf(0) }
+    val bookmarkLabel = if (isBookmarked) "В избранном" else "Избранное"
 
     Column(
         modifier = Modifier
@@ -1420,14 +1450,30 @@ private fun CollapsingDetailTopBar(
                 modifier = Modifier.weight(1f)
             )
             IconButton(
-                onClick = onBookmarkClick,
+                onClick = {
+                    localSparkleTrigger++
+                    onBookmarkClick()
+                },
                 modifier = Modifier.size(40.dp)
             ) {
-                Icon(
-                    imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                    contentDescription = if (isBookmarked) "В избранном" else "Избранное",
-                    tint = if (isBookmarked) accent else textPrimary
-                )
+                Box(
+                    modifier = Modifier.size(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BookmarkSparkleOverlay(
+                        trigger = localSparkleTrigger,
+                        color = accent,
+                        modifier = Modifier.size(42.dp)
+                    )
+                    MorphingWatchlistIcon(
+                        isSaved = isBookmarked,
+                        tint = if (isBookmarked) accent else textPrimary,
+                        size = 22.dp,
+                        modifier = Modifier.semantics {
+                            contentDescription = bookmarkLabel
+                        }
+                    )
+                }
             }
             Row(
                 modifier = Modifier
@@ -1464,7 +1510,8 @@ private fun CollapsingDetailTopBar(
 @Composable
 private fun DetailFullBleedBackdrop(
     backdropUrl: String,
-    glowColor: Color
+    glowColor: Color,
+    tilt: DeviceTilt = DeviceTilt.Zero
 ) {
     val bgColor = RezkaUiPalette.Background
     val isLight = RezkaUiPalette.IsLight
@@ -1481,6 +1528,7 @@ private fun DetailFullBleedBackdrop(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
+                    .gyroBackdropParallax(tilt = tilt, maxShiftDp = 14.dp)
                     .graphicsLayer {
                         scaleX = 1.08f
                         scaleY = 1.08f
@@ -1518,6 +1566,7 @@ private fun DetailFullBleedBackdrop(
 private fun DetailHeroBackdrop(
     backdropUrl: String,
     glowColor: Color,
+    tilt: DeviceTilt = DeviceTilt.Zero,
     heroScrollOffsetProvider: () -> Int = { 0 }
 ) {
     val bgColor = RezkaUiPalette.Background
@@ -1537,6 +1586,7 @@ private fun DetailHeroBackdrop(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(420.dp)
+                    .gyroBackdropParallax(tilt = tilt, maxShiftDp = 14.dp)
                     .graphicsLayer {
                         val maxShiftPx = 64.dp.toPx()
                         scaleX = 1.08f
@@ -1693,6 +1743,7 @@ private fun DetailPosterImage(
     cornerRadius: Dp,
     sharedPosterKey: String,
     onPosterBitmap: (String, Bitmap) -> Unit,
+    tilt: DeviceTilt = DeviceTilt.Zero,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1700,25 +1751,36 @@ private fun DetailPosterImage(
     val surface = RezkaUiPalette.Surface
     val border = RezkaUiPalette.Border
 
-    AsyncImage(
-        model = posterUrl,
-        contentDescription = contentDescription,
-        contentScale = ContentScale.Crop,
-        onSuccess = { success ->
-            val bmp = (success.result.drawable as? BitmapDrawable)?.bitmap
-            if (bmp != null) {
-                onPosterBitmap(posterUrl, bmp)
-            }
-        },
-        modifier = modifier
+    Box(
+        modifier = Modifier
             .width(width)
             .height(height)
             .rezkaSharedPoster(sharedPosterKey, cornerRadius)
+            .gyroPosterTilt(tilt = tilt, maxDegrees = 8f)
+            .then(modifier)
             .clip(shape)
             .background(surface)
             .border(1.dp, border, shape)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-    )
+    ) {
+        AsyncImage(
+            model = posterUrl,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            onSuccess = { success ->
+                val bmp = (success.result.drawable as? BitmapDrawable)?.bitmap
+                if (bmp != null) {
+                    onPosterBitmap(posterUrl, bmp)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        GyroGlossGlareOverlay(
+            tilt = tilt,
+            cornerRadius = cornerRadius,
+            modifier = Modifier.matchParentSize()
+        )
+    }
 }
 
 @Composable
@@ -1728,6 +1790,7 @@ private fun FoldPosterWithHalo(
     glowColor: Color,
     sharedPosterKey: String,
     onPosterBitmap: (String, Bitmap) -> Unit,
+    tilt: DeviceTilt = DeviceTilt.Zero,
     onClick: (() -> Unit)? = null
 ) {
     val isLight = RezkaUiPalette.IsLight
@@ -1780,6 +1843,7 @@ private fun FoldPosterWithHalo(
             cornerRadius = 16.dp,
             sharedPosterKey = sharedPosterKey,
             onPosterBitmap = onPosterBitmap,
+            tilt = tilt,
             onClick = onClick,
             modifier = Modifier.shadow(
                 elevation = 20.dp,
@@ -1875,7 +1939,6 @@ private fun PrimaryWatchButton(
 private fun FoldActionGrid(
     isBookmarkedAny: Boolean,
     isLoadingTrailer: Boolean,
-    bookmarkScale: Float,
     bookmarkPopTrigger: Int,
     onDownloadClick: () -> Unit,
     onBookmarkClick: () -> Unit,
@@ -1901,11 +1964,17 @@ private fun FoldActionGrid(
                 modifier = Modifier.weight(1f)
             )
             FoldActionCard(
-                icon = if (isBookmarkedAny) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                icon = null,
                 label = if (isBookmarkedAny) "В избранном" else "Избранное",
                 tint = if (isBookmarkedAny) accent else textPrimary,
                 highlighted = isBookmarkedAny,
-                iconModifier = Modifier.scale(bookmarkScale),
+                iconContent = { resolvedTint ->
+                    MorphingWatchlistIcon(
+                        isSaved = isBookmarkedAny,
+                        tint = resolvedTint,
+                        size = 20.dp
+                    )
+                },
                 overlay = {
                     BookmarkSparkleOverlay(
                         trigger = bookmarkPopTrigger,
@@ -1942,12 +2011,13 @@ private fun FoldActionGrid(
 
 @Composable
 private fun FoldActionCard(
-    icon: ImageVector,
+    icon: ImageVector?,
     label: String,
     tint: Color,
     enabled: Boolean = true,
     highlighted: Boolean = false,
     iconModifier: Modifier = Modifier,
+    iconContent: (@Composable (Color) -> Unit)? = null,
     overlay: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1964,6 +2034,7 @@ private fun FoldActionCard(
         else -> surface.copy(alpha = if (isLight) 0.88f else 0.78f)
     }
     val stroke = if (highlighted) accent.copy(alpha = 0.55f) else border
+    val resolvedTint = if (enabled) tint else textSecondary
 
     Column(
         modifier = modifier
@@ -1985,12 +2056,16 @@ private fun FoldActionCard(
             contentAlignment = Alignment.Center
         ) {
             overlay?.invoke()
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (enabled) tint else textSecondary,
-                modifier = iconModifier.size(20.dp)
-            )
+            if (iconContent != null) {
+                iconContent(resolvedTint)
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = resolvedTint,
+                    modifier = iconModifier.size(20.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.height(3.dp))
         Text(
@@ -2005,33 +2080,13 @@ private fun FoldActionCard(
 }
 
 @Composable
-private fun rememberBookmarkPopScale(trigger: Int): Float {
-    var popped by remember { mutableStateOf(false) }
-    LaunchedEffect(trigger) {
-        if (trigger > 0) {
-            popped = true
-            delay(120)
-            popped = false
-        }
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (popped) 1.28f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "bookmarkBounce"
-    )
-    return scale
-}
-
-@Composable
 private fun FoldDetailLeftPane(
     details: FilmDetails,
     posterUrl: String,
     state: FilmDetailUiState,
     adaptive: AdaptiveSpec,
     glowColor: Color,
+    tilt: DeviceTilt = DeviceTilt.Zero,
     sharedPosterKey: String,
     offlineCompletedCount: Int,
     activeFilmDownloads: List<DownloadTaskInfo>,
@@ -2061,7 +2116,6 @@ private fun FoldDetailLeftPane(
         details.countries.firstOrNull()?.takeIf { it.isNotBlank() },
         details.runtime.takeIf { it.isNotBlank() }
     )
-    val bookmarkScale = rememberBookmarkPopScale(bookmarkPopTrigger)
 
     Column(
         modifier = Modifier
@@ -2087,6 +2141,7 @@ private fun FoldDetailLeftPane(
             glowColor = glowColor,
             sharedPosterKey = sharedPosterKey,
             onPosterBitmap = onPosterBitmap,
+            tilt = tilt,
             onClick = onPosterClick
         )
 
@@ -2149,7 +2204,6 @@ private fun FoldDetailLeftPane(
         FoldActionGrid(
             isBookmarkedAny = isBookmarkedAny,
             isLoadingTrailer = state.isLoadingTrailer,
-            bookmarkScale = bookmarkScale,
             bookmarkPopTrigger = bookmarkPopTrigger,
             onDownloadClick = onDownloadClick,
             onBookmarkClick = onBookmarkClick,
@@ -2164,6 +2218,7 @@ private fun FoldPreviewMasterDetail(
     previewFilm: FilmItem,
     adaptive: AdaptiveSpec,
     glowColor: Color,
+    tilt: DeviceTilt = DeviceTilt.Zero,
     sharedPosterKey: String,
     statusBarTop: Dp,
     onPosterBitmap: (String, Bitmap) -> Unit,
@@ -2174,7 +2229,8 @@ private fun FoldPreviewMasterDetail(
 
     DetailFullBleedBackdrop(
         backdropUrl = previewFilm.posterUrl,
-        glowColor = glowColor
+        glowColor = glowColor,
+        tilt = tilt
     )
 
     Row(modifier = Modifier.fillMaxSize()) {
@@ -2196,7 +2252,8 @@ private fun FoldPreviewMasterDetail(
                 contentDescription = previewFilm.title,
                 glowColor = glowColor,
                 sharedPosterKey = sharedPosterKey,
-                onPosterBitmap = onPosterBitmap
+                onPosterBitmap = onPosterBitmap,
+                tilt = tilt
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -2296,6 +2353,7 @@ private fun FoldPreviewMasterDetail(
 private fun PhonePreviewDetail(
     previewFilm: FilmItem,
     glowColor: Color,
+    tilt: DeviceTilt = DeviceTilt.Zero,
     sharedPosterKey: String,
     onPosterBitmap: (String, Bitmap) -> Unit,
     onBack: () -> Unit
@@ -2312,7 +2370,8 @@ private fun PhonePreviewDetail(
         Box(modifier = Modifier.fillMaxWidth()) {
             DetailHeroBackdrop(
                 backdropUrl = previewFilm.posterUrl,
-                glowColor = glowColor
+                glowColor = glowColor,
+                tilt = tilt
             )
             Column(
                 modifier = Modifier
@@ -2336,7 +2395,8 @@ private fun PhonePreviewDetail(
                         height = 170.dp,
                         cornerRadius = 14.dp,
                         sharedPosterKey = sharedPosterKey,
-                        onPosterBitmap = onPosterBitmap
+                        onPosterBitmap = onPosterBitmap,
+                        tilt = tilt
                     )
 
                     Column(
@@ -2460,6 +2520,7 @@ private fun HeroSection(
     backdropUrl: String,
     state: FilmDetailUiState,
     glowColor: Color,
+    tilt: DeviceTilt = DeviceTilt.Zero,
     sharedPosterKey: String,
     heroScrollOffsetProvider: () -> Int,
     offlineCompletedCount: Int,
@@ -2485,7 +2546,6 @@ private fun HeroSection(
             "Продолжить • ${formatDurationMs(progress.positionMs)}"
         else -> "Смотреть"
     }
-    val bookmarkScale = rememberBookmarkPopScale(bookmarkPopTrigger)
     val accent = RezkaUiPalette.Accent
     val textPrimary = RezkaUiPalette.TextPrimary
 
@@ -2493,6 +2553,7 @@ private fun HeroSection(
         DetailHeroBackdrop(
             backdropUrl = backdropUrl,
             glowColor = glowColor,
+            tilt = tilt,
             heroScrollOffsetProvider = heroScrollOffsetProvider
         )
 
@@ -2525,6 +2586,7 @@ private fun HeroSection(
                     cornerRadius = 14.dp,
                     sharedPosterKey = sharedPosterKey,
                     onPosterBitmap = onPosterBitmap,
+                    tilt = tilt,
                     onClick = onPosterClick
                 )
 
@@ -2593,10 +2655,16 @@ private fun HeroSection(
                     onClick = onDownloadClick
                 )
                 ActionIconButton(
-                    icon = if (isBookmarkedAny) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    icon = null,
                     label = if (isBookmarkedAny) "В избранном" else "Избранное",
                     tint = if (isBookmarkedAny) accent else textPrimary,
-                    iconModifier = Modifier.scale(bookmarkScale),
+                    iconContent = { resolvedTint ->
+                        MorphingWatchlistIcon(
+                            isSaved = isBookmarkedAny,
+                            tint = resolvedTint,
+                            size = 22.dp
+                        )
+                    },
                     overlay = {
                         BookmarkSparkleOverlay(
                             trigger = bookmarkPopTrigger,
@@ -3148,14 +3216,18 @@ private fun PosterLightboxDialog(
 
 @Composable
 private fun ActionIconButton(
-    icon: ImageVector,
+    icon: ImageVector?,
     label: String,
     tint: Color,
     enabled: Boolean = true,
     iconModifier: Modifier = Modifier,
+    iconContent: (@Composable (Color) -> Unit)? = null,
     overlay: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val textSecondary = RezkaUiPalette.TextSecondary
+    val resolvedTint = if (enabled) tint else textSecondary
+
     Column(
         modifier = Modifier
             .bounceClick(
@@ -3173,17 +3245,21 @@ private fun ActionIconButton(
             contentAlignment = Alignment.Center
         ) {
             overlay?.invoke()
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (enabled) tint else RezkaUiPalette.TextSecondary,
-                modifier = iconModifier.size(22.dp)
-            )
+            if (iconContent != null) {
+                iconContent(resolvedTint)
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = resolvedTint,
+                    modifier = iconModifier.size(22.dp)
+                )
+            }
         }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = RezkaUiPalette.TextSecondary,
+            color = textSecondary,
             maxLines = 1
         )
     }

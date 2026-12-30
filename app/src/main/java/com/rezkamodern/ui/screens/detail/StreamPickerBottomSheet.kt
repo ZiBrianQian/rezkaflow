@@ -1,5 +1,18 @@
 package com.rezkamodern.ui.screens.detail
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -76,7 +89,9 @@ import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.SubtitleTrack
 import com.rezkamodern.domain.model.VideoStream
 import com.rezkamodern.domain.model.VoiceItem
+import com.rezkamodern.ui.components.LocalMotionPreferences
 import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.components.liquidGlassPulse
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
 
@@ -334,65 +349,55 @@ fun StreamPickerBottomSheet(
                             )
                         }
 
+                        val chipAccent = RezkaUiPalette.Accent
+                        val chipGold = RezkaUiPalette.Gold
+                        val chipOnAccent = RezkaUiPalette.OnAccent
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             filteredVoices.forEach { voice ->
                                 val isSelected = state.selectedVoice?.id == voice.id
                                 val isLastUsed = details.lastVoiceId == voice.id ||
                                     state.latestProgress?.voiceId == voice.id
-                                FilterChip(
+                                PickerGlassChip(
                                     selected = isSelected,
+                                    emphasizedBorder = isLastUsed,
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSelectVoice(voice)
-                                    },
-                                    label = {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = voice.name,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                    }
+                                ) { contentColor ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = voice.name,
+                                            color = contentColor,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (voice.isPremium) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Star,
+                                                contentDescription = "Премиум",
+                                                tint = if (isSelected) chipOnAccent else chipGold,
+                                                modifier = Modifier.size(13.dp)
                                             )
-                                            if (voice.isPremium) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Star,
-                                                    contentDescription = "Премиум",
-                                                    tint = if (isSelected) RezkaUiPalette.OnAccent else RezkaUiPalette.Gold,
-                                                    modifier = Modifier.size(13.dp)
-                                                )
-                                            }
-                                            if (isLastUsed && !isSelected) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .clip(RoundedCornerShape(50))
-                                                        .background(RezkaUiPalette.Accent)
-                                                )
-                                            }
                                         }
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Surface,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = RezkaUiPalette.OnAccent
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        when {
-                                            isSelected -> RezkaUiPalette.Accent
-                                            isLastUsed -> RezkaUiPalette.Accent.copy(alpha = 0.6f)
-                                            else -> RezkaUiPalette.Border
+                                        if (isLastUsed && !isSelected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(chipAccent)
+                                            )
                                         }
-                                    )
-                                )
+                                    }
+                                }
                             }
                         }
                     }
@@ -697,9 +702,10 @@ fun StreamPickerBottomSheet(
                         }
 
                         state.streams.isNotEmpty() -> {
+                            val chipGold = RezkaUiPalette.Gold
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 state.streams.forEach { stream ->
                                     val isSelected = selectedStream?.quality == stream.quality
@@ -708,43 +714,34 @@ fun StreamPickerBottomSheet(
                                         stream.hlsUrl != null -> " HLS"
                                         else -> ""
                                     }
-                                    FilterChip(
+                                    PickerGlassChip(
                                         selected = isSelected,
                                         enabled = !stream.isPremiumLocked,
-                                        onClick = { onSelectQuality(stream.quality) },
-                                        label = {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(
-                                                    text = "${stream.quality}$formatTag",
-                                                    style = MaterialTheme.typography.labelMedium
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectQuality(stream.quality)
+                                        }
+                                    ) { contentColor ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "${stream.quality}$formatTag",
+                                                color = contentColor,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                            if (stream.isPremiumLocked) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Lock,
+                                                    contentDescription = "Премиум",
+                                                    tint = chipGold,
+                                                    modifier = Modifier.size(13.dp)
                                                 )
-                                                if (stream.isPremiumLocked) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Lock,
-                                                        contentDescription = "Премиум",
-                                                        tint = RezkaUiPalette.Gold,
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                }
                                             }
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = RezkaUiPalette.Surface,
-                                            labelColor = RezkaUiPalette.TextSecondary,
-                                            selectedContainerColor = RezkaUiPalette.Accent,
-                                            selectedLabelColor = RezkaUiPalette.OnAccent,
-                                            disabledContainerColor = RezkaUiPalette.Surface.copy(alpha = 0.5f),
-                                            disabledLabelColor = RezkaUiPalette.TextSecondary.copy(alpha = 0.5f)
-                                        ),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (isSelected) RezkaUiPalette.Accent else RezkaUiPalette.Border
-                                        )
-                                    )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -762,42 +759,39 @@ fun StreamPickerBottomSheet(
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            FilterChip(
-                                selected = state.selectedSubtitle == null,
-                                onClick = { onSelectSubtitle(null) },
-                                label = { Text("Без субтитров", style = MaterialTheme.typography.labelMedium) },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = RezkaUiPalette.Surface,
-                                    labelColor = RezkaUiPalette.TextSecondary,
-                                    selectedContainerColor = RezkaUiPalette.Accent,
-                                    selectedLabelColor = RezkaUiPalette.OnAccent
-                                ),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (state.selectedSubtitle == null) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                            val noneSelected = state.selectedSubtitle == null
+                            PickerGlassChip(
+                                selected = noneSelected,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onSelectSubtitle(null)
+                                }
+                            ) { contentColor ->
+                                Text(
+                                    text = "Без субтитров",
+                                    color = contentColor,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (noneSelected) FontWeight.Bold else FontWeight.Medium
                                 )
-                            )
+                            }
                             state.subtitles.forEach { track ->
                                 val isSelected = state.selectedSubtitle?.url == track.url
-                                FilterChip(
+                                PickerGlassChip(
                                     selected = isSelected,
-                                    onClick = { onSelectSubtitle(track) },
-                                    label = { Text(track.lang, style = MaterialTheme.typography.labelMedium) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Surface,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = RezkaUiPalette.OnAccent
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isSelected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectSubtitle(track)
+                                    }
+                                ) { contentColor ->
+                                    Text(
+                                        text = track.lang,
+                                        color = contentColor,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
-                                )
+                                }
                             }
                         }
                     }
@@ -1182,6 +1176,96 @@ private fun PickerDownloadStatusCard(
 }
 
 @Composable
+private fun PickerGlassChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    emphasizedBorder: Boolean = false,
+    label: @Composable (contentColor: Color) -> Unit
+) {
+    val reducedMotion = LocalMotionPreferences.current.reducedMotion
+    val accent = RezkaUiPalette.Accent
+    val onAccent = RezkaUiPalette.OnAccent
+    val surface = RezkaUiPalette.Surface
+    val border = RezkaUiPalette.Border
+    val textSecondary = RezkaUiPalette.TextSecondary
+    val shape = RoundedCornerShape(10.dp)
+
+    val containerColor = when {
+        !enabled -> surface.copy(alpha = 0.5f)
+        selected -> accent
+        else -> surface
+    }
+    val contentColor = when {
+        !enabled -> textSecondary.copy(alpha = 0.5f)
+        selected -> onAccent
+        else -> textSecondary
+    }
+    val borderColor = when {
+        !enabled -> border
+        selected -> accent
+        emphasizedBorder -> accent.copy(alpha = 0.6f)
+        else -> border
+    }
+
+    Row(
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .bounceClick(
+                enabled = enabled,
+                scaleDown = 0.94f,
+                hapticEnabled = false,
+                onClick = onClick
+            )
+            .liquidGlassPulse(
+                selected = selected,
+                accentColor = accent,
+                cornerRadius = 10.dp
+            )
+            .clip(shape)
+            .background(containerColor)
+            .border(1.dp, borderColor, shape)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AnimatedVisibility(
+            visible = selected,
+            enter = if (reducedMotion) {
+                EnterTransition.None
+            } else {
+                fadeIn(tween(140)) +
+                    scaleIn(
+                        initialScale = 0.35f,
+                        animationSpec = spring(dampingRatio = 0.55f, stiffness = 460f)
+                    ) +
+                    expandHorizontally(
+                        expandFrom = Alignment.Start,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                    )
+            },
+            exit = if (reducedMotion) {
+                ExitTransition.None
+            } else {
+                fadeOut(tween(100)) +
+                    scaleOut(targetScale = 0.35f, animationSpec = tween(100)) +
+                    shrinkHorizontally(shrinkTowards = Alignment.Start, animationSpec = tween(120))
+            }
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier
+                    .padding(end = 4.dp)
+                    .size(14.dp)
+            )
+        }
+        label(contentColor)
+    }
+}
+
+@Composable
 private fun EpisodePill(
     label: String,
     selected: Boolean,
@@ -1191,10 +1275,19 @@ private fun EpisodePill(
     checked: Boolean = false,
     watchProgressFraction: Float = 0f
 ) {
+    val reducedMotion = LocalMotionPreferences.current.reducedMotion
     val isHighlighted = if (multiSelectMode) checked else selected
     val isWatched = watchProgressFraction >= 0.85f
     val isInProgress = watchProgressFraction >= 0.03f && !isWatched
     val onAccent = RezkaUiPalette.OnAccent
+    val accent = RezkaUiPalette.Accent
+    val surface = RezkaUiPalette.Surface
+    val success = RezkaUiPalette.Success
+    val error = RezkaUiPalette.Error
+    val gold = RezkaUiPalette.Gold
+    val border = RezkaUiPalette.Border
+    val textPrimary = RezkaUiPalette.TextPrimary
+    val textSecondary = RezkaUiPalette.TextSecondary
 
     Box(
         modifier = Modifier
@@ -1204,20 +1297,25 @@ private fun EpisodePill(
                 hapticEnabled = false,
                 onClick = onClick
             )
+            .liquidGlassPulse(
+                selected = isHighlighted,
+                accentColor = accent,
+                cornerRadius = 10.dp
+            )
             .clip(RoundedCornerShape(10.dp))
             .background(
-                if (isHighlighted) RezkaUiPalette.Accent else RezkaUiPalette.Surface
+                if (isHighlighted) accent else surface
             )
             .border(
                 width = 1.dp,
                 color = when {
-                    isHighlighted -> RezkaUiPalette.Accent
-                    downloadStatus == DownloadStatus.COMPLETED -> RezkaUiPalette.Success
-                    downloadStatus == DownloadStatus.FAILED -> RezkaUiPalette.Error
-                    downloadStatus == DownloadStatus.PAUSED -> RezkaUiPalette.Gold
+                    isHighlighted -> accent
+                    downloadStatus == DownloadStatus.COMPLETED -> success
+                    downloadStatus == DownloadStatus.FAILED -> error
+                    downloadStatus == DownloadStatus.PAUSED -> gold
                     downloadStatus == DownloadStatus.DOWNLOADING || downloadStatus == DownloadStatus.QUEUED ->
-                        RezkaUiPalette.Accent.copy(alpha = 0.7f)
-                    else -> RezkaUiPalette.Border
+                        accent.copy(alpha = 0.7f)
+                    else -> border
                 },
                 shape = RoundedCornerShape(10.dp)
             )
@@ -1230,23 +1328,65 @@ private fun EpisodePill(
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (multiSelectMode) {
-                Icon(
-                    imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
-                    contentDescription = null,
-                    tint = if (checked) onAccent else RezkaUiPalette.TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-            } else if (isWatched) {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = "Просмотрено",
-                    tint = if (isHighlighted) onAccent else RezkaUiPalette.Success,
-                    modifier = Modifier.size(14.dp)
-                )
+                AnimatedContent(
+                    targetState = checked,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else {
+                            (fadeIn(tween(120)) + scaleIn(
+                                initialScale = 0.55f,
+                                animationSpec = spring(dampingRatio = 0.54f, stiffness = 460f)
+                            )) togetherWith (fadeOut(tween(90)) + scaleOut(
+                                targetScale = 0.65f,
+                                animationSpec = tween(90)
+                            ))
+                        }
+                    },
+                    label = "episode_checkbox_pop"
+                ) { isChecked ->
+                    Icon(
+                        imageVector = if (isChecked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                        contentDescription = null,
+                        tint = if (isChecked) onAccent else textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            } else {
+                AnimatedVisibility(
+                    visible = isHighlighted || isWatched,
+                    enter = if (reducedMotion) {
+                        EnterTransition.None
+                    } else {
+                        fadeIn(tween(140)) +
+                            scaleIn(
+                                initialScale = 0.35f,
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 460f)
+                            ) +
+                            expandHorizontally(
+                                expandFrom = Alignment.Start,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                            )
+                    },
+                    exit = if (reducedMotion) {
+                        ExitTransition.None
+                    } else {
+                        fadeOut(tween(100)) +
+                            scaleOut(targetScale = 0.35f, animationSpec = tween(100)) +
+                            shrinkHorizontally(shrinkTowards = Alignment.Start, animationSpec = tween(120))
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = if (isWatched && !isHighlighted) "Просмотрено" else null,
+                        tint = if (isHighlighted) onAccent else success,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
             Text(
                 text = "Сер. $label",
-                color = if (isHighlighted) onAccent else RezkaUiPalette.TextPrimary,
+                color = if (isHighlighted) onAccent else textPrimary,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium
             )
@@ -1255,14 +1395,14 @@ private fun EpisodePill(
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = "Скачано",
-                        tint = if (isHighlighted) onAccent else RezkaUiPalette.Success,
+                        tint = if (isHighlighted) onAccent else success,
                         modifier = Modifier.size(14.dp)
                     )
                 }
 
                 DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
                     CircularProgressIndicator(
-                        color = if (isHighlighted) onAccent else RezkaUiPalette.Accent,
+                        color = if (isHighlighted) onAccent else accent,
                         modifier = Modifier.size(12.dp),
                         strokeWidth = 1.8.dp
                     )
@@ -1282,7 +1422,7 @@ private fun EpisodePill(
                         if (isHighlighted) {
                             onAccent.copy(alpha = 0.28f)
                         } else {
-                            RezkaUiPalette.Border.copy(alpha = 0.7f)
+                            border.copy(alpha = 0.7f)
                         }
                     )
             ) {
@@ -1290,7 +1430,7 @@ private fun EpisodePill(
                     modifier = Modifier
                         .fillMaxWidth(watchProgressFraction.coerceIn(0.03f, 0.85f))
                         .height(3.dp)
-                        .background(if (isHighlighted) onAccent else RezkaUiPalette.Accent)
+                        .background(if (isHighlighted) onAccent else accent)
                 )
             }
         }

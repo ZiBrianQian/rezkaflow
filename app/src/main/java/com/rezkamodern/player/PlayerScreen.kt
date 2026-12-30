@@ -84,6 +84,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -207,6 +208,30 @@ internal fun formatSignedDeltaSec(deltaMs: Long): String {
     }
 }
 
+internal const val HOLD_BOOST_MIN_SPEED = 1.25f
+internal const val HOLD_BOOST_MAX_SPEED = 3.0f
+internal const val HOLD_BOOST_STEP_SPEED = 0.25f
+
+/**
+ * Maps horizontal drag distance [dragDxPx] from the hold-boost anchor in 0.25× steps
+ * starting at [anchorSpeed], clamped to [HOLD_BOOST_MIN_SPEED]..[HOLD_BOOST_MAX_SPEED].
+ */
+internal fun computeHoldSlideSpeed(
+    anchorSpeed: Float,
+    dragDxPx: Float,
+    pxPerStep: Float
+): Float {
+    val safeAnchor = if (anchorSpeed.isFinite()) anchorSpeed else 2.0f
+    val baseSteps = (safeAnchor / HOLD_BOOST_STEP_SPEED).roundToInt()
+    if (!pxPerStep.isFinite() || pxPerStep <= 0f || !dragDxPx.isFinite()) {
+        return (baseSteps * HOLD_BOOST_STEP_SPEED)
+            .coerceIn(HOLD_BOOST_MIN_SPEED, HOLD_BOOST_MAX_SPEED)
+    }
+    val deltaSteps = (dragDxPx / pxPerStep).roundToInt()
+    val snapped = (baseSteps + deltaSteps) * HOLD_BOOST_STEP_SPEED
+    return snapped.coerceIn(HOLD_BOOST_MIN_SPEED, HOLD_BOOST_MAX_SPEED)
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
@@ -225,6 +250,7 @@ fun PlayerScreen(
     }
     val density = LocalDensity.current
     val edgeExclusionPx = with(density) { 28.dp.toPx() }
+    val boostStepPx = with(density) { 44.dp.toPx() }
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val exoPlayer by viewModel.player.collectAsStateWithLifecycle()
@@ -266,6 +292,8 @@ fun PlayerScreen(
 
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
     val lastAppliedSubtitleStyle = remember { arrayOfNulls<SubtitleStyleSettings>(1) }
+    val speedBoostActiveRef = remember { booleanArrayOf(false) }
+    val holdBoostClaimed = remember { booleanArrayOf(false) }
 
     // Capture theme colors inside @Composable scope before entering Canvas / pointerInput lambdas
     val accent = RezkaColors.AccentRed
@@ -443,6 +471,10 @@ fun PlayerScreen(
                             var maxVol = 1
                             var lastAppliedVol = -1
 
+                            var boostAnchorX: Float? = null
+                            var lastBoostSpeed = 2.0f
+                            var holdBoostCaptured = false
+
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -452,7 +484,15 @@ fun PlayerScreen(
                                     // Multi-touch pinch takes priority immediately when 2+ fingers are down
                                     if (pressed.size >= 2) {
                                         if (mode != ActiveTouchGesture.PINCH) {
-                                            // Cancel any in-progress single-finger drag cleanly
+                                            // Cancel any in-progress single-finger drag or hold-boost cleanly
+                                            if (holdBoostCaptured) {
+                                                boostAnchorX = null
+                                                holdBoostCaptured = false
+                                                holdBoostClaimed[0] = false
+                                                speedBoostActiveRef[0] = false
+                                                isSpeedBoostVisible = false
+                                                viewModel.endSpeedBoost()
+                                            }
                                             if (mode == ActiveTouchGesture.HORIZONTAL_SEEK) {
                                                 seekCanceled = true
                                                 horizontalSeekPreview = null
@@ -516,12 +556,35 @@ fun PlayerScreen(
                                         continue
                                     }
 
-                                    // If user triggered 2x hold-to-boost while stationary, don't hijack into drag
-                                    if (currentIsSpeedBoostVisible && mode == ActiveTouchGesture.NONE) {
-                                        continue
-                                    }
-
                                     val primary = pressed.firstOrNull { it.id == down.id } ?: pressed[0]
+
+                                    // Telegram hold-slide: when hold-to-boost is active, slide horizontally to adjust speed
+                                    if ((currentIsSpeedBoostVisible || speedBoostActiveRef[0]) && mode == ActiveTouchGesture.NONE) {
+                                        val anchor = boostAnchorX ?: primary.position.x.also {
+                                            boostAnchorX = it
+                                            lastBoostSpeed = 2.0f
+                                            holdBoostCaptured = true
+                                            holdBoostClaimed[0] = true
+                                        }
+                                        val targetSpeed = computeHoldSlideSpeed(
+                                            anchorSpeed = 2.0f,
+                                            dragDxPx = primary.position.x - anchor,
+                                            pxPerStep = boostStepPx
+                                        )
+                                        if (abs(targetSpeed - lastBoostSpeed) >= 0.01f) {
+                                            lastBoostSpeed = targetSpeed
+                                            viewModel.updateSpeedBoost(targetSpeed)
+                                            currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            primary.consume()
+                                        }
+                                        continue
+                                    } else if (holdBoostCaptured) {
+                                        // Hold-boost was canceled externally (e.g., screen lock); finish cleanly
+                                        boostAnchorX = null
+                                        holdBoostCaptured = false
+                                        holdBoostClaimed[0] = false
+                                        break
+                                    }
                                     if (mode == ActiveTouchGesture.NONE) {
                                         val totalDx = primary.position.x - down.position.x
                                         val totalDy = primary.position.y - down.position.y
@@ -660,6 +723,14 @@ fun PlayerScreen(
                                     interactionTick++
                                 }
                             } finally {
+                                boostAnchorX = null
+                                if (holdBoostCaptured) {
+                                    holdBoostCaptured = false
+                                    holdBoostClaimed[0] = false
+                                    speedBoostActiveRef[0] = false
+                                    isSpeedBoostVisible = false
+                                    viewModel.endSpeedBoost()
+                                }
                                 if (mode == ActiveTouchGesture.HORIZONTAL_SEEK) {
                                     horizontalSeekPreview = null
                                     isGestureSeeking = false
@@ -747,6 +818,8 @@ fun PlayerScreen(
                                     currentUiState.errorMessage == null
                                 ) {
                                     speedBoostActive = true
+                                    speedBoostActiveRef[0] = true
+                                    holdBoostClaimed[0] = false
                                     isSpeedBoostVisible = true
                                     viewModel.startSpeedBoost()
                                 }
@@ -757,8 +830,11 @@ fun PlayerScreen(
                                 } finally {
                                     if (speedBoostActive) {
                                         speedBoostActive = false
-                                        isSpeedBoostVisible = false
-                                        viewModel.endSpeedBoost()
+                                        if (!holdBoostClaimed[0]) {
+                                            speedBoostActiveRef[0] = false
+                                            isSpeedBoostVisible = false
+                                            viewModel.endSpeedBoost()
+                                        }
                                     }
                                 }
                             }
@@ -884,13 +960,13 @@ fun PlayerScreen(
                     .statusBarsPadding()
                     .padding(top = 56.dp)
             ) {
-                FloatingPill(
-                    icon = Icons.Rounded.FastForward,
-                    text = "2× скорость",
-                    iconTint = accent,
+                HoldBoostSpeedPill(
+                    speed = uiState.playbackSpeed,
+                    accent = accent,
                     surfaceColor = surfaceColor,
                     borderColor = borderColor,
-                    textColor = textPrimaryColor
+                    textColor = textPrimaryColor,
+                    textSecondaryColor = textSecondaryColor
                 )
             }
 
@@ -1002,6 +1078,8 @@ fun PlayerScreen(
                     horizontalSeekPreview = null
                     unlockButtonVisible = true
                     unlockTick++
+                    speedBoostActiveRef[0] = false
+                    holdBoostClaimed[0] = false
                     viewModel.endSpeedBoost()
                     isSpeedBoostVisible = false
                 },
@@ -1453,6 +1531,135 @@ private fun FloatingPill(
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold
         )
+    }
+}
+
+@Composable
+private fun HoldBoostSpeedPill(
+    speed: Float,
+    accent: Color,
+    surfaceColor: Color,
+    borderColor: Color,
+    textColor: Color,
+    textSecondaryColor: Color
+) {
+    val clampedSpeed = speed.coerceIn(HOLD_BOOST_MIN_SPEED, HOLD_BOOST_MAX_SPEED)
+    val rawProgress = (clampedSpeed - HOLD_BOOST_MIN_SPEED) /
+        (HOLD_BOOST_MAX_SPEED - HOLD_BOOST_MIN_SPEED)
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress.coerceIn(0f, 1f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "holdBoostScaleProgress"
+    )
+    val isShiftedFromDefault = abs(clampedSpeed - 2.0f) >= 0.05f
+    val pillBorder = if (isShiftedFromDefault) accent.copy(alpha = 0.55f) else borderColor
+
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(surfaceColor.copy(alpha = 0.90f))
+            .border(1.dp, pillBorder, RoundedCornerShape(24.dp))
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FastForward,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "◀ ${formatPlaybackSpeed(clampedSpeed)} ▶",
+                color = textColor,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "1.25×",
+                color = textSecondaryColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1
+            )
+            Canvas(
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(10.dp)
+            ) {
+                val trackY = size.height / 2f
+                val trackStart = 4.dp.toPx()
+                val trackEnd = size.width - 4.dp.toPx()
+                val trackWidth = (trackEnd - trackStart).coerceAtLeast(1f)
+                val stepCount = 7 // 1.25..3.0 in 0.25 increments -> 8 ticks, 7 intervals
+
+                drawLine(
+                    color = Color.White.copy(alpha = 0.2f),
+                    start = Offset(trackStart, trackY),
+                    end = Offset(trackEnd, trackY),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                val thumbX = trackStart + trackWidth * animatedProgress
+                drawLine(
+                    color = accent,
+                    start = Offset(trackStart, trackY),
+                    end = Offset(thumbX, trackY),
+                    strokeWidth = 2.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+
+                for (i in 0..stepCount) {
+                    val tickX = trackStart + (trackWidth * i / stepCount)
+                    val isAnchor = i == 3 // 2.0×
+                    val reached = tickX <= thumbX + 0.5f
+                    drawCircle(
+                        color = when {
+                            isAnchor && !reached -> Color.White.copy(alpha = 0.65f)
+                            reached -> Color.White.copy(alpha = 0.85f)
+                            else -> Color.White.copy(alpha = 0.28f)
+                        },
+                        radius = if (isAnchor) 2.dp.toPx() else 1.2.dp.toPx(),
+                        center = Offset(tickX, trackY)
+                    )
+                }
+
+                drawCircle(
+                    color = accent.copy(alpha = 0.35f),
+                    radius = 5.dp.toPx(),
+                    center = Offset(thumbX, trackY)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = 3.2.dp.toPx(),
+                    center = Offset(thumbX, trackY)
+                )
+            }
+            Text(
+                text = "3×",
+                color = textSecondaryColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1
+            )
+        }
     }
 }
 

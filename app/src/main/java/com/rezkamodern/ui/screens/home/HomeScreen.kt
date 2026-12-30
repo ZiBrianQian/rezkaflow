@@ -5,18 +5,23 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,8 +53,10 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,8 +70,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material.icons.rounded.ViewModule
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -82,6 +87,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -130,11 +136,16 @@ import com.rezkamodern.player.PlayerActivity
 import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.components.AmbientAuroraBackground
 import com.rezkamodern.ui.components.AnimatedThemeToggleIcon
+import com.rezkamodern.ui.components.CinemaRouletteSheet
+import com.rezkamodern.ui.components.DeviceTilt
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
 import com.rezkamodern.ui.components.FilmListRowCard
 import com.rezkamodern.ui.components.FilmTypeRibbon
+import com.rezkamodern.ui.components.GyroGlossGlareOverlay
+import com.rezkamodern.ui.components.LocalDockAmbientColor
+import com.rezkamodern.ui.components.LocalRouletteRequest
 import com.rezkamodern.ui.components.QuickPreviewSheet
 import com.rezkamodern.ui.components.RatingBadge
 import com.rezkamodern.ui.components.ShimmerFilmGrid
@@ -143,6 +154,10 @@ import com.rezkamodern.ui.components.ShimmerHeroBanner
 import com.rezkamodern.ui.components.ShimmerSheenOverlay
 import com.rezkamodern.ui.components.StaggeredEntrance
 import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.components.gyroBackdropParallax
+import com.rezkamodern.ui.components.gyroPosterTilt
+import com.rezkamodern.ui.components.liquidGlassPulse
+import com.rezkamodern.ui.components.rememberDeviceTiltState
 import com.rezkamodern.ui.components.rezkaSharedPoster
 import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
 import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
@@ -158,6 +173,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.absoluteValue
+
+private val HOME_MAIN_TYPES = listOf(
+    FilmType.ALL,
+    FilmType.FILM,
+    FilmType.SERIES,
+    FilmType.CARTOON,
+    FilmType.ANIME,
+    FilmType.SHOW
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -185,6 +209,8 @@ fun HomeScreen(
     val context = LocalContext.current
     val adaptive = LocalAdaptiveSpec.current
     val navigateToFilm = LocalNavigateToFilm.current
+    val dockAmbient = LocalDockAmbientColor.current
+    val rouletteRequest = LocalRouletteRequest.current
     val currentNavigateToFilm by rememberUpdatedState(navigateToFilm)
     val currentFilms by rememberUpdatedState(uiState.films)
     val currentWatchHistory by rememberUpdatedState(watchHistory)
@@ -210,10 +236,13 @@ fun HomeScreen(
     val navDockBottomPadding = LocalNavDockBottomPadding.current
     val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gridState = rememberLazyGridState()
+    val typeRowState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showCategorySheet by rememberSaveable { mutableStateOf(false) }
     var previewFilm by remember { mutableStateOf<FilmItem?>(null) }
+    var lastHandledRouletteRequest by remember { mutableIntStateOf(rouletteRequest?.value ?: 0) }
+    var showRoulette by remember { mutableStateOf(false) }
 
     val heroFilms = remember(uiState.films) {
         uiState.films.filter { it.posterUrl.isNotBlank() }.take(5)
@@ -230,6 +259,35 @@ fun HomeScreen(
         extractedHeroColors[displayedHeroPosterUrl] ?: accentColor
     } else {
         accentColor
+    }
+
+    LaunchedEffect(dockAmbient, heroGlowColor) {
+        dockAmbient?.value = heroGlowColor
+    }
+
+    LaunchedEffect(rouletteRequest?.value) {
+        val current = rouletteRequest?.value ?: return@LaunchedEffect
+        if (current > lastHandledRouletteRequest) {
+            lastHandledRouletteRequest = current
+            showRoulette = true
+        }
+    }
+
+    LaunchedEffect(uiState.selectedType, uiState.selectedCategoryPath) {
+        if (uiState.selectedCategoryPath != null) return@LaunchedEffect
+        val targetIndex = HOME_MAIN_TYPES.indexOf(uiState.selectedType)
+        if (targetIndex < 0) return@LaunchedEffect
+        val viewportWidth = snapshotFlow {
+            val info = typeRowState.layoutInfo
+            info.viewportEndOffset - info.viewportStartOffset
+        }.first { it > 0 }
+        val targetItem = typeRowState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+        val scrollOffset = if (targetItem != null) {
+            -((viewportWidth - targetItem.size) / 2)
+        } else {
+            -(viewportWidth / 2)
+        }
+        typeRowState.animateScrollToItem(index = targetIndex, scrollOffset = scrollOffset)
     }
 
     val onHeroPosterBitmapLoaded: (String, Bitmap) -> Unit = { posterUrl, bitmap ->
@@ -594,21 +652,14 @@ fun HomeScreen(
                             }
                         }
 
-                        // Quick FilmType filter chips
+                        // Quick FilmType filter chips (auto-centering strip)
                         item(span = { GridItemSpan(maxLineSpan) }, key = "type_chips") {
-                            val mainTypes = listOf(
-                                FilmType.ALL,
-                                FilmType.FILM,
-                                FilmType.SERIES,
-                                FilmType.CARTOON,
-                                FilmType.ANIME,
-                                FilmType.SHOW
-                            )
                             LazyRow(
+                                state = typeRowState,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 contentPadding = PaddingValues(top = 6.dp)
                             ) {
-                                items(mainTypes, key = { it.name }) { type ->
+                                items(HOME_MAIN_TYPES, key = { it.name }) { type ->
                                     val selected = uiState.selectedCategoryPath == null &&
                                         uiState.selectedType == type
                                     FilterChip(
@@ -637,98 +688,245 @@ fun HomeScreen(
                             }
                         }
 
-                        // Sort chips + Genres button
+                        // Morphing liquid filter pill capsule + quick sort pills
                         item(span = { GridItemSpan(maxLineSpan) }, key = "sort_chips") {
-                            LazyRow(
+                            val activeCategoryLabel = uiState.selectedCategoryLabel?.takeIf { it.isNotBlank() }
+                            val hasActiveCategory = activeCategoryLabel != null
+                            val hasNonDefaultSort = uiState.selectedCategoryPath == null &&
+                                uiState.selectedSort != CatalogSort.LAST
+                            val hasActiveFilter = hasActiveCategory || hasNonDefaultSort
+                            val capsuleShape = RoundedCornerShape(14.dp)
+                            val pillShape = RoundedCornerShape(10.dp)
+                            val capsuleSpring = spring<androidx.compose.ui.unit.IntSize>(
+                                dampingRatio = 0.78f,
+                                stiffness = 400f
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(vertical = 2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                item(key = "genres_btn") {
-                                    AssistChip(
-                                        onClick = {
-                                            viewModel.ensureCategoriesLoaded()
-                                            showCategorySheet = true
-                                        },
-                                        label = {
-                                            Text(
-                                                text = "Жанры",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = textPrimary
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Tune,
-                                                contentDescription = null,
-                                                tint = accentColor,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = AssistChipDefaults.assistChipColors(
-                                            containerColor = elevatedColor,
-                                            labelColor = textPrimary
-                                        ),
-                                        border = BorderStroke(1.dp, borderColor)
-                                    )
-                                }
-
-                                if (!uiState.selectedCategoryLabel.isNullOrBlank()) {
-                                    item(key = "selected_category_chip") {
-                                        FilterChip(
-                                            selected = true,
-                                            onClick = viewModel::clearCategory,
-                                            label = {
-                                                Text(
-                                                    text = uiState.selectedCategoryLabel.orEmpty(),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Сбросить жанр",
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = accentColor,
-                                                selectedLabelColor = onAccentColor,
-                                                selectedTrailingIconColor = onAccentColor
-                                            ),
-                                            border = BorderStroke(1.dp, accentColor)
+                                // Unified morphing filter capsule
+                                Row(
+                                    modifier = Modifier
+                                        .animateContentSize(animationSpec = capsuleSpring)
+                                        .clip(capsuleShape)
+                                        .background(
+                                            if (isLight) {
+                                                elevatedColor.copy(alpha = 0.96f)
+                                            } else {
+                                                elevatedColor.copy(alpha = 0.88f)
+                                            }
                                         )
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (hasActiveFilter) {
+                                                accentColor.copy(alpha = 0.56f)
+                                            } else {
+                                                borderColor
+                                            },
+                                            shape = capsuleShape
+                                        )
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .bounceClick(
+                                                scaleDown = 0.94f,
+                                                onClick = {
+                                                    viewModel.ensureCategoriesLoaded()
+                                                    showCategorySheet = true
+                                                }
+                                            )
+                                            .clip(pillShape)
+                                            .background(
+                                                if (hasActiveFilter) {
+                                                    surfaceColor.copy(alpha = 0.72f)
+                                                } else {
+                                                    Color.Transparent
+                                                }
+                                            )
+                                            .semantics { role = Role.Button }
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Tune,
+                                            contentDescription = null,
+                                            tint = accentColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Жанры",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = hasActiveCategory,
+                                        enter = fadeIn(tween(180)) + expandHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f)
+                                        ),
+                                        exit = fadeOut(tween(140)) + shrinkHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                                        )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .bounceClick(
+                                                    scaleDown = 0.94f,
+                                                    onClick = viewModel::clearCategory
+                                                )
+                                                .clip(pillShape)
+                                                .background(accentColor)
+                                                .liquidGlassPulse(
+                                                    selected = hasActiveCategory,
+                                                    accentColor = onAccentColor,
+                                                    cornerRadius = 10.dp
+                                                )
+                                                .semantics { role = Role.Button }
+                                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = activeCategoryLabel.orEmpty(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = onAccentColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = hasNonDefaultSort,
+                                        enter = fadeIn(tween(180)) + expandHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f)
+                                        ),
+                                        exit = fadeOut(tween(140)) + shrinkHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                                        )
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(pillShape)
+                                                .background(accentColor.copy(alpha = 0.16f))
+                                                .border(
+                                                    width = 0.75.dp,
+                                                    color = accentColor.copy(alpha = 0.42f),
+                                                    shape = pillShape
+                                                )
+                                                .liquidGlassPulse(
+                                                    selected = hasNonDefaultSort,
+                                                    accentColor = accentColor,
+                                                    cornerRadius = 10.dp
+                                                )
+                                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(accentColor)
+                                            )
+                                            Text(
+                                                text = uiState.selectedSort.displayName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = accentColor,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = hasActiveFilter,
+                                        enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.75f) + expandHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 400f)
+                                        ),
+                                        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.75f) + shrinkHorizontally(
+                                            animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)
+                                        )
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .bounceClick(
+                                                    scaleDown = 0.88f,
+                                                    onClick = {
+                                                        if (hasNonDefaultSort || uiState.selectedSort != CatalogSort.LAST) {
+                                                            viewModel.selectSort(CatalogSort.LAST)
+                                                        } else {
+                                                            viewModel.clearCategory()
+                                                        }
+                                                    }
+                                                )
+                                                .clip(CircleShape)
+                                                .background(surfaceColor.copy(alpha = 0.88f))
+                                                .border(0.75.dp, borderColor, CircleShape)
+                                                .semantics {
+                                                    role = Role.Button
+                                                    contentDescription = "Сбросить фильтры"
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = null,
+                                                tint = textPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                 }
 
-                                items(CatalogSort.entries, key = { it.name }) { sort ->
+                                // Quick sort chips alongside the morphing capsule
+                                CatalogSort.entries.forEach { sort ->
                                     val selected = uiState.selectedCategoryPath == null &&
                                         uiState.selectedSort == sort
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = { viewModel.selectSort(sort) },
-                                        label = {
-                                            Text(
-                                                text = sort.displayName,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    Box(
+                                        modifier = Modifier
+                                            .bounceClick(
+                                                scaleDown = 0.94f,
+                                                onClick = { viewModel.selectSort(sort) }
                                             )
-                                        },
-                                        shape = RoundedCornerShape(10.dp),
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            containerColor = surfaceColor,
-                                            labelColor = textSecondary,
-                                            selectedContainerColor = elevatedColor,
-                                            selectedLabelColor = textPrimary
-                                        ),
-                                        border = BorderStroke(
-                                            width = 1.dp,
-                                            color = if (selected) accentColor else borderColor
+                                            .clip(pillShape)
+                                            .background(if (selected) elevatedColor else surfaceColor)
+                                            .border(
+                                                width = 1.dp,
+                                                color = if (selected) accentColor else borderColor,
+                                                shape = pillShape
+                                            )
+                                            .liquidGlassPulse(
+                                                selected = selected,
+                                                accentColor = accentColor,
+                                                cornerRadius = 10.dp
+                                            )
+                                            .semantics { role = Role.Tab }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = sort.displayName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) textPrimary else textSecondary,
+                                            maxLines = 1
                                         )
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -821,7 +1019,8 @@ fun HomeScreen(
                                                 isBookmarked = isBookmarked,
                                                 sharedPosterKey = sharedKey,
                                                 onClick = { navigateToFilm(film, film.url, sharedKey) },
-                                                onLongClick = { previewFilm = film }
+                                                onLongClick = { previewFilm = film },
+                                                onToggleBookmark = { viewModel.toggleLocalBookmark(film) }
                                             )
                                         } else {
                                             FilmCard(
@@ -938,6 +1137,23 @@ fun HomeScreen(
             onDismiss = { previewFilm = null }
         )
     }
+
+    if (showRoulette) {
+        CinemaRouletteSheet(
+            films = uiState.films,
+            bookmarkedUrls = localBookmarkUrls,
+            onWatch = { film ->
+                showRoulette = false
+                viewModel.quickWatchFilm(film)
+            },
+            onOpenDetail = { film ->
+                showRoulette = false
+                navigateToFilm(film, film.url, "")
+            },
+            onToggleBookmark = viewModel::toggleLocalBookmark,
+            onDismiss = { showRoulette = false }
+        )
+    }
 }
 
 @Composable
@@ -983,6 +1199,7 @@ private fun FeaturedHeroCarousel(
     val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
     val progress = remember { Animatable(0f) }
     val coroutineScope = rememberCoroutineScope()
+    val tilt by rememberDeviceTiltState()
     val accent = RezkaUiPalette.Accent
     val inactiveDotColor = if (RezkaUiPalette.IsLight) {
         RezkaUiPalette.TextSecondary.copy(alpha = 0.32f)
@@ -1053,6 +1270,7 @@ private fun FeaturedHeroCarousel(
                     height = height,
                     isStarting = quickStartingHeroUrl == film.url,
                     pageOffsetSigned = clampedSigned,
+                    tilt = tilt,
                     posterGlowColor = extractedColors[film.posterUrl],
                     onPosterBitmapLoaded = onPosterBitmapLoaded,
                     onWatchClick = { onWatchClick(film) },
@@ -1065,6 +1283,7 @@ private fun FeaturedHeroCarousel(
                     height = height,
                     isStarting = quickStartingHeroUrl == film.url,
                     pageOffsetSigned = clampedSigned,
+                    tilt = tilt,
                     onPosterBitmapLoaded = onPosterBitmapLoaded,
                     onWatchClick = { onWatchClick(film) },
                     onDetailsClick = { onDetailsClick(film) },
@@ -1118,6 +1337,7 @@ private fun FeaturedFoldHeroSlide(
     height: Dp,
     isStarting: Boolean,
     pageOffsetSigned: Float,
+    tilt: DeviceTilt,
     posterGlowColor: Color?,
     onPosterBitmapLoaded: (String, Bitmap) -> Unit,
     onWatchClick: () -> Unit,
@@ -1173,6 +1393,7 @@ private fun FeaturedFoldHeroSlide(
                     scaleY = 1.14f
                     translationX = -pageOffsetSigned * 32f
                 }
+                .gyroBackdropParallax(tilt)
                 .blur(radius = 24.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
         )
 
@@ -1220,10 +1441,11 @@ private fun FeaturedFoldHeroSlide(
             horizontalArrangement = Arrangement.spacedBy(contentGap),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left: crisp uncropped 2:3 framed poster with shared element transition
+            // Left: crisp uncropped 2:3 framed poster with shared element transition & gyro tilt
             Box(
                 modifier = Modifier
                     .size(width = 168.dp, height = 252.dp)
+                    .gyroPosterTilt(tilt)
                     .shadow(
                         elevation = 18.dp,
                         shape = posterShape,
@@ -1249,6 +1471,11 @@ private fun FeaturedFoldHeroSlide(
                                 onPosterBitmapLoaded(film.posterUrl, bitmap)
                             }
                         },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    GyroGlossGlareOverlay(
+                        tilt = tilt,
+                        cornerRadius = posterCorner,
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
@@ -1358,6 +1585,7 @@ private fun FeaturedHeroSlide(
     height: Dp,
     isStarting: Boolean,
     pageOffsetSigned: Float,
+    tilt: DeviceTilt,
     onPosterBitmapLoaded: (String, Bitmap) -> Unit,
     onWatchClick: () -> Unit,
     onDetailsClick: () -> Unit,
@@ -1429,6 +1657,12 @@ private fun FeaturedHeroSlide(
                         1.0f to Color.Transparent
                     )
                 )
+        )
+
+        GyroGlossGlareOverlay(
+            tilt = tilt,
+            cornerRadius = cardCorner,
+            modifier = Modifier.fillMaxSize()
         )
 
         // Top badges

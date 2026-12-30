@@ -54,6 +54,8 @@ import okhttp3.Request
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class PlayerResizeMode(val label: String) {
     FIT("Вписать"),
@@ -165,6 +167,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var currentOfflineTaskId: String? = null
     private var currentSubtitleLang: String? = null
     private var basePlaybackSpeed: Float = 1.0f
+    private var activeBoostSpeed: Float = SPEED_BOOST
     private var isSpeedBoosted: Boolean = false
     private var hasPreparedCurrentStream: Boolean = false
     private var remoteWatchReportedForCurrent: Boolean = false
@@ -527,7 +530,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             .build()
 
         exo.setMediaSource(mediaSource, startPositionMs.coerceAtLeast(0L))
-        exo.playbackParameters = PlaybackParameters(if (isSpeedBoosted) SPEED_BOOST else basePlaybackSpeed)
+        exo.playbackParameters = PlaybackParameters(if (isSpeedBoosted) activeBoostSpeed else basePlaybackSpeed)
         exo.playWhenReady = playWhenReady
         _uiState.update { it.copy(isBuffering = true, errorMessage = null) }
         exo.prepare()
@@ -671,11 +674,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlaybackSpeed(speed: Float) {
         cancelNextEpisodeCountdown()
-        val clamped = speed.coerceIn(0.25f, 3.0f)
-        basePlaybackSpeed = clamped
+        val snapped = (speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED) * 20f).roundToInt() / 20f
+        basePlaybackSpeed = snapped
         isSpeedBoosted = false
-        _player.value?.playbackParameters = PlaybackParameters(clamped)
-        _uiState.update { it.copy(playbackSpeed = clamped) }
+        activeBoostSpeed = SPEED_BOOST
+        _player.value?.playbackParameters = PlaybackParameters(snapped)
+        _uiState.update { it.copy(playbackSpeed = snapped) }
     }
 
     fun startSpeedBoost() {
@@ -683,13 +687,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val exo = _player.value ?: return
         if (!exo.isPlaying) return
         isSpeedBoosted = true
-        exo.playbackParameters = PlaybackParameters(SPEED_BOOST)
-        _uiState.update { it.copy(playbackSpeed = SPEED_BOOST) }
+        activeBoostSpeed = SPEED_BOOST
+        exo.playbackParameters = PlaybackParameters(activeBoostSpeed)
+        _uiState.update { it.copy(playbackSpeed = activeBoostSpeed) }
+    }
+
+    fun updateSpeedBoost(speed: Float) {
+        if (!isSpeedBoosted) return
+        val clamped = speed.coerceIn(MIN_BOOST_SPEED, MAX_BOOST_SPEED)
+        if (abs(clamped - activeBoostSpeed) < 0.001f) return
+        activeBoostSpeed = clamped
+        _player.value?.playbackParameters = PlaybackParameters(clamped)
+        _uiState.update { it.copy(playbackSpeed = clamped) }
     }
 
     fun endSpeedBoost() {
         if (!isSpeedBoosted) return
         isSpeedBoosted = false
+        activeBoostSpeed = SPEED_BOOST
         _player.value?.playbackParameters = PlaybackParameters(basePlaybackSpeed)
         _uiState.update { it.copy(playbackSpeed = basePlaybackSpeed) }
     }
@@ -1558,6 +1573,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         private const val PROGRESS_SAVE_INTERVAL_MS = 15_000L
         private const val NEXT_EPISODE_COUNTDOWN_SECONDS = 5
         private const val SPEED_BOOST = 2.0f
+        private const val MIN_PLAYBACK_SPEED = 0.5f
+        private const val MAX_PLAYBACK_SPEED = 2.5f
+        private const val MIN_BOOST_SPEED = 1.25f
+        private const val MAX_BOOST_SPEED = 3.0f
         private const val MAX_CACHED_SPRITES = 4
         private const val MAX_VTT_BYTES = 2 * 1024 * 1024
         private const val MAX_SPRITE_BYTES = 12 * 1024 * 1024

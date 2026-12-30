@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.rezkamodern.domain.model.CategoriesCatalog
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.components.liquidGlassPulse
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -271,10 +272,15 @@ private fun CategoryBounceChip(
 
     Box(
         modifier = Modifier
+            .bounceClick(scaleDown = 0.94f, onClick = onClick)
             .clip(chipShape)
             .background(containerColor)
             .border(width = 1.dp, color = strokeColor, shape = chipShape)
-            .bounceClick(scaleDown = 0.94f, onClick = onClick)
+            .liquidGlassPulse(
+                selected = selected,
+                accentColor = accent,
+                cornerRadius = 12.dp
+            )
             .semantics {
                 role = Role.Checkbox
                 this.selected = selected

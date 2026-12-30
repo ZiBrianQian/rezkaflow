@@ -40,7 +40,9 @@ data class UserSettings(
     val accentColorKey: String = AccentColorPreset.REZKA.key,
     val seekStepSeconds: Int = 10,
     val subtitleTextScale: Float = 1.0f,
-    val subtitleBgOpacity: Float = 0.68f
+    val subtitleBgOpacity: Float = 0.68f,
+    val gyroEffectsEnabled: Boolean = true,
+    val reducedMotion: Boolean = false
 )
 
 class AppSettings(context: Context) {
@@ -102,7 +104,9 @@ class AppSettings(context: Context) {
                     ?: AccentColorPreset.REZKA.key,
                 seekStepSeconds = (prefs[KEY_SEEK_STEP_SECONDS] ?: 10).coerceIn(5, 30),
                 subtitleTextScale = (prefs[KEY_SUBTITLE_TEXT_SCALE] ?: 1.0f).coerceIn(0.7f, 1.6f),
-                subtitleBgOpacity = (prefs[KEY_SUBTITLE_BG_OPACITY] ?: 0.68f).coerceIn(0f, 1f)
+                subtitleBgOpacity = (prefs[KEY_SUBTITLE_BG_OPACITY] ?: 0.68f).coerceIn(0f, 1f),
+                gyroEffectsEnabled = prefs[KEY_GYRO_EFFECTS] ?: true,
+                reducedMotion = prefs[KEY_REDUCED_MOTION] ?: false
             )
         }
 
@@ -231,6 +235,18 @@ class AppSettings(context: Context) {
         }
     }
 
+    suspend fun setGyroEffectsEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_GYRO_EFFECTS] = enabled
+        }
+    }
+
+    suspend fun setReducedMotion(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_REDUCED_MOTION] = enabled
+        }
+    }
+
     suspend fun saveAuth(username: String, userId: String, cookiesHeader: String) {
         dataStore.edit { prefs ->
             prefs[KEY_USERNAME] = username.trim()
@@ -290,6 +306,8 @@ class AppSettings(context: Context) {
         private val KEY_SEEK_STEP_SECONDS = intPreferencesKey("seek_step_seconds")
         private val KEY_SUBTITLE_TEXT_SCALE = floatPreferencesKey("subtitle_text_scale")
         private val KEY_SUBTITLE_BG_OPACITY = floatPreferencesKey("subtitle_bg_opacity")
+        private val KEY_GYRO_EFFECTS = booleanPreferencesKey("gyro_effects_enabled")
+        private val KEY_REDUCED_MOTION = booleanPreferencesKey("reduced_motion")
 
         fun normalizeMirrorUrl(raw: String): String {
             var trimmed = raw.trim()
