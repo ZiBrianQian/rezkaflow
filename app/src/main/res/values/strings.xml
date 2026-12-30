@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">RezkaFlow</string>
+    <string name="cd_poster">Постер</string>
+    <string name="cd_back">Назад</string>
+    <string name="cd_retry">Повторить</string>
+    <string name="cd_error">Ошибка</string>
+    <string name="cd_empty">Пусто</string>
+    <string name="action_retry">Повторить</string>
+    <string name="error_default_title">Не удалось загрузить данные</string>
+    <string name="download_channel_name">Загрузки видео</string>
+    <string name="download_channel_description">Уведомления о прогрессе скачивания фильмов и сериалов</string>
+</resources>

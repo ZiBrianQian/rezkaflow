@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rezka_bg">#FF0E1015</color>
+    <color name="rezka_surface">#FF171A21</color>
+    <color name="rezka_surface_elevated">#FF202530</color>
+    <color name="rezka_border">#FF2A303D</color>
+    <color name="rezka_accent">#FFE53935</color>
+    <color name="rezka_text_primary">#FFF5F6FA</color>
+    <color name="rezka_text_secondary">#FF9CA3B4</color>
+    <color name="rezka_gold">#FFF5B400</color>
+</resources>

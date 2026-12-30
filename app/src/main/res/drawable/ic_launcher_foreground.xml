@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer cinema ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54m-26,0a26,26 0,1 1,52 0a26,26 0,1 1,-52 0"
+        android:strokeWidth="2.5">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="80"
+                android:endY="80"
+                android:startX="28"
+                android:startY="28"
+                android:type="linear">
+                <item
+                    android:color="#FFE53935"
+                    android:offset="0" />
+                <item
+                    android:color="#FFF5B400"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Crisp play glyph with modern rounded geometry -->
+    <path
+        android:pathData="M46.5,39.5L70.5,52.2C72.1,53.0 72.1,55.0 70.5,55.8L46.5,68.5C45.0,69.3 43.2,68.2 43.2,66.5L43.2,41.5C43.2,39.8 45.0,38.7 46.5,39.5Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="72"
+                android:endY="68"
+                android:startX="43"
+                android:startY="39"
+                android:type="linear">
+                <item
+                    android:color="#FFFF5252"
+                    android:offset="0" />
+                <item
+                    android:color="#FFE53935"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle inner highlight ribbon along the leading edge -->
+    <path
+        android:fillColor="#40FFFFFF"
+        android:pathData="M46.2,42.3L63.5,51.6L46.2,46.0Z" />
+</vector>
