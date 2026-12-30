@@ -3,15 +3,19 @@ package com.rezkamodern.ui.screens.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rezkamodern.data.download.DownloadManagerFacade
+import com.rezkamodern.data.parser.ParserUtils
 import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.data.prefs.UserSettings
 import com.rezkamodern.data.repository.RezkaRepository
 import com.rezkamodern.domain.model.BookmarkCategory
 import com.rezkamodern.domain.model.CommentItem
 import com.rezkamodern.domain.model.DownloadRequest
+import com.rezkamodern.domain.model.DownloadStatus
 import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.EpisodeItem
 import com.rezkamodern.domain.model.FilmDetails
+import com.rezkamodern.domain.model.FilmItem
+import com.rezkamodern.domain.model.FilmType
 import com.rezkamodern.domain.model.SeasonItem
 import com.rezkamodern.domain.model.SubtitleTrack
 import com.rezkamodern.domain.model.VideoStream
@@ -45,7 +49,10 @@ data class FilmDetailUiState(
     val details: FilmDetails? = null,
     val userSettings: UserSettings = UserSettings(),
     val latestProgress: WatchProgressInfo? = null,
+    val episodeProgressMap: Map<String, WatchProgressInfo> = emptyMap(),
     val filmDownloads: List<DownloadTaskInfo> = emptyList(),
+    val isLocallyBookmarked: Boolean = false,
+    val launchingInlineEpisodeKey: String? = null,
     // Stream picker state
     val pickerMode: StreamPickerMode? = null,
     val selectedVoice: VoiceItem? = null,
@@ -104,8 +111,11 @@ class FilmDetailViewModel(
 
     private var watchObserverJob: Job? = null
     private var downloadObserverJob: Job? = null
+    private var bookmarkObserverJob: Job? = null
+    private var lastBookmarkUrls: Set<String> = emptySet()
     private var seasonsJob: Job? = null
     private var streamsJob: Job? = null
+    private var inlineLaunchJob: Job? = null
     private var batchJob: Job? = null
 
     init {
@@ -159,7 +169,10 @@ class FilmDetailViewModel(
                             bookmarks = details.bookmarks
                         )
                     }
-                    observeFilmLocalState(details.id)
+                    observeFilmLocalState(details.id, details.url)
+                    if (details.isSeries && details.defaultSeasons.isEmpty() && preferredVoice != null) {
+                        fetchSeasonsAndStreams(details.id, preferredVoice, autoSelectEpisode = true)
+                    }
                 },
                 onFailure = { error ->
                     _uiState.update {
@@ -191,20 +204,59 @@ class FilmDetailViewModel(
         }
     }
 
-    private fun observeFilmLocalState(filmId: Int) {
+    private fun observeFilmLocalState(filmId: Int, detailsUrl: String) {
         watchObserverJob?.cancel()
         downloadObserverJob?.cancel()
+        bookmarkObserverJob?.cancel()
 
         watchObserverJob = viewModelScope.launch {
             downloadFacade.watchHistoryFlow.collect { history ->
-                val latest = history.firstOrNull { it.filmId == filmId }
-                _uiState.update { it.copy(latestProgress = latest) }
+                val filmEntries = history.filter { it.filmId == filmId }
+                val latest = filmEntries.firstOrNull()
+                val epMap = buildMap<String, WatchProgressInfo> {
+                    filmEntries
+                        .sortedByDescending { it.updatedAt }
+                        .forEach { entry ->
+                            val s = entry.season
+                            val e = entry.episode
+                            if (!s.isNullOrBlank() && !e.isNullOrBlank()) {
+                                putIfAbsent("${s}_${e}", entry)
+                            }
+                        }
+                }
+                _uiState.update {
+                    it.copy(
+                        latestProgress = latest,
+                        episodeProgressMap = epMap
+                    )
+                }
             }
         }
         downloadObserverJob = viewModelScope.launch {
             downloadFacade.downloadsFlow.collect { list ->
                 val matching = list.filter { it.filmId == filmId }
                 _uiState.update { it.copy(filmDownloads = matching) }
+            }
+        }
+        bookmarkObserverJob = viewModelScope.launch {
+            val targetUrl = detailsUrl.ifBlank { filmUrl }.trim()
+            val normalizedTarget = normalizeFilmUrlKey(targetUrl)
+            val normalizedInitial = normalizeFilmUrlKey(filmUrl)
+            downloadFacade.localBookmarkUrlsFlow.collect { urls ->
+                lastBookmarkUrls = urls
+                val isBookmarked = urls.any { stored ->
+                    val trimmed = stored.trim()
+                    if (trimmed == targetUrl || trimmed == filmUrl.trim()) {
+                        true
+                    } else if (normalizedTarget.isNotEmpty() || normalizedInitial.isNotEmpty()) {
+                        val normalizedStored = normalizeFilmUrlKey(trimmed)
+                        normalizedStored.isNotEmpty() &&
+                            (normalizedStored == normalizedTarget || normalizedStored == normalizedInitial)
+                    } else {
+                        false
+                    }
+                }
+                _uiState.update { it.copy(isLocallyBookmarked = isBookmarked) }
             }
         }
     }
@@ -284,6 +336,161 @@ class FilmDetailViewModel(
             )
         }
         fetchStreamsForSelection(details.id, isSeries = true, voice = voice, seasonId = seasonId, episodeId = episodeId)
+    }
+
+    fun playInlineEpisode(seasonId: String, episodeId: String) {
+        val state = _uiState.value
+        val details = state.details ?: return
+        val epKey = "${seasonId}_${episodeId}"
+        val selectedVoice = state.selectedVoice ?: details.voices.firstOrNull()
+
+        inlineLaunchJob?.cancel()
+        streamsJob?.cancel()
+
+        // 1) Prefer completed offline download for selected voice, else any voice for this episode
+        val matchingOffline = state.filmDownloads.firstOrNull { dl ->
+            dl.status == DownloadStatus.COMPLETED &&
+                dl.season == seasonId &&
+                dl.episode == episodeId &&
+                (selectedVoice == null || dl.voiceId == selectedVoice.id) &&
+                (!dl.contentUri.isNullOrBlank() || !dl.localFilePath.isNullOrBlank())
+        } ?: state.filmDownloads.firstOrNull { dl ->
+            dl.status == DownloadStatus.COMPLETED &&
+                dl.season == seasonId &&
+                dl.episode == episodeId &&
+                (!dl.contentUri.isNullOrBlank() || !dl.localFilePath.isNullOrBlank())
+        }
+
+        if (matchingOffline != null) {
+            _uiState.update {
+                it.copy(
+                    selectedSeasonId = seasonId,
+                    selectedEpisodeId = episodeId,
+                    launchingInlineEpisodeKey = null,
+                    streamError = null
+                )
+            }
+            playOfflineDownload(matchingOffline)
+            return
+        }
+
+        // 2) Online 1-tap launch
+        if (selectedVoice == null) {
+            _uiState.update {
+                it.copy(
+                    selectedSeasonId = seasonId,
+                    selectedEpisodeId = episodeId,
+                    launchingInlineEpisodeKey = null
+                )
+            }
+            openStreamPicker(StreamPickerMode.WATCH)
+            return
+        }
+
+        inlineLaunchJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    selectedVoice = selectedVoice,
+                    selectedSeasonId = seasonId,
+                    selectedEpisodeId = episodeId,
+                    launchingInlineEpisodeKey = epKey,
+                    isStreamsLoading = true,
+                    streamError = null
+                )
+            }
+
+            val result = repository.getEpisodeStreams(details.id, selectedVoice, seasonId, episodeId)
+            result.fold(
+                onSuccess = { bundle ->
+                    val currentState = _uiState.value
+                    val preferredQuality = currentState.selectedQuality ?: currentState.userSettings.preferredQuality
+                    val chosen = pickPreferredStream(bundle.streams, preferredQuality)
+                    val playUrl = chosen?.bestPlayUrl
+
+                    _uiState.update {
+                        it.copy(
+                            isStreamsLoading = false,
+                            launchingInlineEpisodeKey = null,
+                            streams = bundle.streams,
+                            subtitles = bundle.subtitles,
+                            thumbnailsUrl = bundle.thumbnailsUrl?.takeIf { url -> url.isNotBlank() } ?: it.thumbnailsUrl,
+                            selectedQuality = chosen?.quality,
+                            selectedSubtitle = null,
+                            streamError = if (chosen == null || playUrl.isNullOrBlank()) {
+                                "Потоки для этой серии недоступны"
+                            } else {
+                                null
+                            }
+                        )
+                    }
+
+                    if (chosen == null || playUrl.isNullOrBlank()) {
+                        val msg = "Потоки для этой серии недоступны"
+                        _events.emit(DetailEvent.ShowMessage(msg))
+                        _uiState.update { it.copy(pickerMode = StreamPickerMode.WATCH) }
+                        return@fold
+                    }
+
+                    if (currentState.userSettings.useExternalPlayer) {
+                        _events.emit(
+                            DetailEvent.OpenExternalPlayer(
+                                title = details.title,
+                                url = playUrl,
+                                subtitleUrl = null
+                            )
+                        )
+                        return@fold
+                    }
+
+                    val key = buildWatchProgressKey(details.id, selectedVoice.id, seasonId, episodeId)
+                    val savedProgress = downloadFacade.getWatchProgress(key)
+                    val latestState = _uiState.value
+                    val (nextSeason, nextEpisode) = findNextEpisode(latestState.seasons, seasonId, episodeId)
+                    val offlinePlaylist = buildOfflinePlaylist(latestState.filmDownloads)
+                    val args = PlayerLaunchArgs(
+                        filmId = details.id,
+                        filmUrl = details.url,
+                        filmTitle = details.title,
+                        posterUrl = details.posterUrl,
+                        voiceId = selectedVoice.id,
+                        voiceName = selectedVoice.name,
+                        season = seasonId,
+                        episode = episodeId,
+                        quality = chosen.quality,
+                        streamUrl = playUrl,
+                        isHls = playUrl.contains(".m3u8", ignoreCase = true) || chosen.mp4Url == null,
+                        isLocalFile = false,
+                        subtitleUrl = null,
+                        subtitleLang = null,
+                        startPositionMs = savedProgress?.positionMs ?: 0L,
+                        qualities = bundle.streams.filter { !it.isPremiumLocked },
+                        subtitles = bundle.subtitles,
+                        nextSeason = nextSeason,
+                        nextEpisode = nextEpisode,
+                        voiceCamrip = selectedVoice.isCamrip,
+                        voiceAds = selectedVoice.isAds,
+                        voiceDirector = selectedVoice.isDirector,
+                        voices = details.voices,
+                        seasons = latestState.seasons,
+                        thumbnailsUrl = latestState.thumbnailsUrl,
+                        offlinePlaylist = offlinePlaylist
+                    )
+                    _events.emit(DetailEvent.OpenPlayer(args))
+                },
+                onFailure = { error ->
+                    val msg = error.message ?: "Не удалось получить ссылки на серию"
+                    _uiState.update {
+                        it.copy(
+                            isStreamsLoading = false,
+                            launchingInlineEpisodeKey = null,
+                            streamError = msg,
+                            pickerMode = StreamPickerMode.WATCH
+                        )
+                    }
+                    _events.emit(DetailEvent.ShowMessage(msg))
+                }
+            )
+        }
     }
 
     fun selectQuality(quality: String) {
@@ -748,6 +955,77 @@ class FilmDetailViewModel(
                     _events.emit(DetailEvent.ShowMessage("Не удалось загрузить трейлер"))
                 }
             )
+        }
+    }
+
+    fun toggleLocalBookmark() {
+        val details = _uiState.value.details ?: return
+        val targetUrl = details.url.ifBlank { filmUrl }.trim()
+        if (targetUrl.isEmpty()) return
+
+        val normalizedTarget = normalizeFilmUrlKey(targetUrl)
+        val normalizedInitial = normalizeFilmUrlKey(filmUrl)
+        val matchingStoredUrls = lastBookmarkUrls.filter { stored ->
+            val trimmed = stored.trim()
+            if (trimmed == targetUrl || trimmed == filmUrl.trim()) {
+                true
+            } else if (normalizedTarget.isNotEmpty() || normalizedInitial.isNotEmpty()) {
+                val normalizedStored = normalizeFilmUrlKey(trimmed)
+                normalizedStored.isNotEmpty() &&
+                    (normalizedStored == normalizedTarget || normalizedStored == normalizedInitial)
+            } else {
+                false
+            }
+        }
+
+        val inferredType = ParserUtils.filmTypeFromClassesOrUrl("", targetUrl)
+            .let { if (it == FilmType.FILM && details.isSeries) FilmType.SERIES else it }
+        val filmItem = FilmItem(
+            id = details.id,
+            title = details.title,
+            url = targetUrl,
+            posterUrl = details.posterUrl.ifBlank { details.fullPosterUrl },
+            year = details.year,
+            country = details.countries.firstOrNull().orEmpty(),
+            genre = details.genres.firstOrNull().orEmpty(),
+            ratingKp = details.ratingKp.ifBlank { details.ratingImdb },
+            type = inferredType,
+            subInfo = if (details.isSeries && !details.lastSeason.isNullOrBlank() && !details.lastEpisode.isNullOrBlank()) {
+                "S${details.lastSeason} E${details.lastEpisode}"
+            } else {
+                details.runtime
+            }
+        )
+
+        viewModelScope.launch {
+            val isNowBookmarked = if (matchingStoredUrls.isNotEmpty()) {
+                matchingStoredUrls.forEach { storedUrl ->
+                    downloadFacade.removeLocalBookmark(storedUrl)
+                }
+                false
+            } else {
+                downloadFacade.toggleLocalBookmark(filmItem)
+            }
+            _uiState.update { it.copy(isLocallyBookmarked = isNowBookmarked) }
+            _events.emit(
+                DetailEvent.ShowMessage(
+                    if (isNowBookmarked) "Добавлено в избранное" else "Удалено из избранного"
+                )
+            )
+        }
+    }
+
+    private fun normalizeFilmUrlKey(raw: String): String {
+        val trimmed = raw.trim().lowercase().trimEnd('/')
+        if (trimmed.isEmpty()) return ""
+        val withoutQuery = trimmed.substringBefore('#').substringBefore('?')
+        val schemeIdx = withoutQuery.indexOf("://")
+        return if (schemeIdx >= 0) {
+            val afterScheme = withoutQuery.substring(schemeIdx + 3)
+            val pathIdx = afterScheme.indexOf('/')
+            if (pathIdx >= 0) afterScheme.substring(pathIdx).trimEnd('/') else afterScheme
+        } else {
+            withoutQuery.trimEnd('/')
         }
     }
 

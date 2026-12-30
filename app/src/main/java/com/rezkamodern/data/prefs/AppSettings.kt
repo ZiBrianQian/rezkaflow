@@ -9,6 +9,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.rezkamodern.domain.model.AccentColorPreset
+import com.rezkamodern.domain.model.CatalogLayoutMode
+import com.rezkamodern.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -32,7 +35,9 @@ data class UserSettings(
     val userId: String = "",
     val isLoggedIn: Boolean = false,
     val amoledBlack: Boolean = false,
-    val accentColorKey: String = "red",
+    val themeMode: String = ThemeMode.DARK.key,
+    val catalogLayout: String = CatalogLayoutMode.GRID_3.key,
+    val accentColorKey: String = AccentColorPreset.REZKA.key,
     val seekStepSeconds: Int = 10,
     val subtitleTextScale: Float = 1.0f,
     val subtitleBgOpacity: Float = 0.68f
@@ -66,6 +71,16 @@ class AppSettings(context: Context) {
                 ?.let { normalizeMirrorUrl(it) }
                 ?: parsedMirrors.first()
 
+            val legacyAmoled = prefs[KEY_AMOLED_BLACK] ?: false
+            val resolvedThemeMode = prefs[KEY_THEME_MODE]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { ThemeMode.fromKey(it).key }
+                ?: if (legacyAmoled) ThemeMode.AMOLED.key else ThemeMode.DARK.key
+            val resolvedCatalogLayout = prefs[KEY_CATALOG_LAYOUT]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { CatalogLayoutMode.fromKey(it).key }
+                ?: CatalogLayoutMode.GRID_3.key
+
             UserSettings(
                 mirrorUrl = savedMirror,
                 customMirrors = parsedMirrors,
@@ -80,8 +95,11 @@ class AppSettings(context: Context) {
                 username = prefs[KEY_USERNAME] ?: "",
                 userId = prefs[KEY_USER_ID] ?: "",
                 isLoggedIn = prefs[KEY_IS_LOGGED_IN] ?: false,
-                amoledBlack = prefs[KEY_AMOLED_BLACK] ?: false,
-                accentColorKey = prefs[KEY_ACCENT_COLOR_KEY]?.takeIf { it.isNotBlank() } ?: "red",
+                amoledBlack = resolvedThemeMode == ThemeMode.AMOLED.key,
+                themeMode = resolvedThemeMode,
+                catalogLayout = resolvedCatalogLayout,
+                accentColorKey = prefs[KEY_ACCENT_COLOR_KEY]?.takeIf { it.isNotBlank() }
+                    ?: AccentColorPreset.REZKA.key,
                 seekStepSeconds = (prefs[KEY_SEEK_STEP_SECONDS] ?: 10).coerceIn(5, 30),
                 subtitleTextScale = (prefs[KEY_SUBTITLE_TEXT_SCALE] ?: 1.0f).coerceIn(0.7f, 1.6f),
                 subtitleBgOpacity = (prefs[KEY_SUBTITLE_BG_OPACITY] ?: 0.68f).coerceIn(0f, 1f)
@@ -170,12 +188,28 @@ class AppSettings(context: Context) {
     suspend fun setAmoledBlack(enabled: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_AMOLED_BLACK] = enabled
+            prefs[KEY_THEME_MODE] = if (enabled) ThemeMode.AMOLED.key else ThemeMode.DARK.key
+        }
+    }
+
+    suspend fun setThemeMode(mode: String) {
+        val resolved = ThemeMode.fromKey(mode).key
+        dataStore.edit { prefs ->
+            prefs[KEY_THEME_MODE] = resolved
+            prefs[KEY_AMOLED_BLACK] = resolved == ThemeMode.AMOLED.key
+        }
+    }
+
+    suspend fun setCatalogLayout(layout: String) {
+        val resolved = CatalogLayoutMode.fromKey(layout).key
+        dataStore.edit { prefs ->
+            prefs[KEY_CATALOG_LAYOUT] = resolved
         }
     }
 
     suspend fun setAccentColorKey(key: String) {
         dataStore.edit { prefs ->
-            prefs[KEY_ACCENT_COLOR_KEY] = key.trim().ifEmpty { "red" }
+            prefs[KEY_ACCENT_COLOR_KEY] = key.trim().ifEmpty { AccentColorPreset.REZKA.key }
         }
     }
 
@@ -250,6 +284,8 @@ class AppSettings(context: Context) {
         private val KEY_USER_ID = stringPreferencesKey("user_id")
         private val KEY_IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
         private val KEY_AMOLED_BLACK = booleanPreferencesKey("amoled_black")
+        private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        private val KEY_CATALOG_LAYOUT = stringPreferencesKey("catalog_layout")
         private val KEY_ACCENT_COLOR_KEY = stringPreferencesKey("accent_color_key")
         private val KEY_SEEK_STEP_SECONDS = intPreferencesKey("seek_step_seconds")
         private val KEY_SUBTITLE_TEXT_SCALE = floatPreferencesKey("subtitle_text_scale")

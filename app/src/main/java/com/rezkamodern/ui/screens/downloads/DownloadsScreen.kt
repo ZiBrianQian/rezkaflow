@@ -8,11 +8,15 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,8 +37,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -44,14 +50,16 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PriorityHigh
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,23 +67,32 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +114,7 @@ import com.rezkamodern.domain.model.OfflineEpisodeRef
 import com.rezkamodern.player.PlayerActivity
 import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.components.EmptyState
+import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.formatBytesRu
 import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
@@ -120,6 +138,7 @@ fun DownloadsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val navDockBottom = LocalNavDockBottomPadding.current
 
     var pendingDeleteTask by remember { mutableStateOf<DownloadTaskInfo?>(null) }
     var pendingDeleteWatchedFolder by remember { mutableStateOf<SeriesDownloadFolderUi?>(null) }
@@ -234,7 +253,20 @@ fun DownloadsScreen(
     Scaffold(
         containerColor = RezkaUiPalette.Background,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        snackbarHost = { SnackbarHost(snackbarHostState) }
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = navDockBottom)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = RezkaUiPalette.Elevated,
+                    contentColor = RezkaUiPalette.TextPrimary,
+                    actionColor = RezkaUiPalette.Accent,
+                    shape = RoundedCornerShape(12.dp)
+                )
+            }
+        }
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -304,56 +336,7 @@ fun DownloadsScreen(
                 }
             }
 
-            // Storage summary card
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(RezkaUiPalette.Surface)
-                    .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Storage,
-                        contentDescription = null,
-                        tint = RezkaUiPalette.Accent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = buildString {
-                                append("Занято: ${formatBytesRu(state.totalDownloadedBytes)}")
-                                if (state.freeStorageBytes > 0L) {
-                                    append(" • Свободно: ${formatBytesRu(state.freeStorageBytes)}")
-                                }
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = RezkaUiPalette.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Скачано: ${state.completedTasks.size} • В очереди: ${state.activeTasks.size}",
-                            fontSize = 11.sp,
-                            color = RezkaUiPalette.TextSecondary
-                        )
-                        Text(
-                            text = "Сохраняется в Загрузки / RezkaFlow",
-                            fontSize = 10.sp,
-                            color = RezkaUiPalette.TextSecondary.copy(alpha = 0.8f)
-                        )
-                    }
-                }
-            }
+            StorageMeterCard(state = state)
 
             if (state.activeTasks.isEmpty() && state.completedTasks.isEmpty()) {
                 EmptyState(
@@ -361,12 +344,17 @@ fun DownloadsScreen(
                     subtitle = "Нажмите «Скачать» на странице фильма или выберите целый сезон для просмотра офлайн",
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp)
+                        .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp + navDockBottom)
                 )
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = 24.dp + navDockBottom
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (state.activeTasks.isNotEmpty()) {
@@ -474,7 +462,7 @@ fun DownloadsScreen(
 
                                 is CompletedDownloadEntry.SingleItem -> {
                                     val item = entry.item
-                                    CompletedDownloadCard(
+                                    SwipeableCompletedDownloadCard(
                                         item = item,
                                         onPlay = {
                                             playOffline(
@@ -484,15 +472,11 @@ fun DownloadsScreen(
                                             )
                                         },
                                         onOpenExternal = { openExternal(item.task) },
-                                        onDelete = { pendingDeleteTask = item.task }
+                                        onRequestDelete = { pendingDeleteTask = item.task }
                                     )
                                 }
                             }
                         }
-                    }
-
-                    item(key = "bottom_space") {
-                        Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
             }
@@ -524,7 +508,7 @@ fun DownloadsScreen(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RezkaUiPalette.Accent,
-                        contentColor = Color.White
+                        contentColor = RezkaUiPalette.OnAccent
                     )
                 ) {
                     Text(if (isCompleted) "Удалить" else "Отменить")
@@ -558,7 +542,7 @@ fun DownloadsScreen(
                     },
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RezkaUiPalette.Accent,
-                        contentColor = Color.White
+                        contentColor = RezkaUiPalette.OnAccent
                     )
                 ) {
                     Text("Удалить")
@@ -569,6 +553,156 @@ fun DownloadsScreen(
                     Text("Отмена", color = RezkaUiPalette.TextSecondary)
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun StorageMeterCard(state: DownloadsUiState) {
+    val accentColor = RezkaUiPalette.Accent
+    val isLight = RezkaUiPalette.IsLight
+    val otherColor = RezkaUiPalette.TextSecondary.copy(alpha = if (isLight) 0.42f else 0.36f)
+    val freeTrackColor = if (isLight) RezkaUiPalette.Border.copy(alpha = 0.65f) else RezkaUiPalette.Elevated
+
+    val summaryText = buildString {
+        append("RezkaFlow: ${formatBytesRu(state.totalDownloadedBytes)}")
+        if (state.freeStorageBytes > 0L) {
+            append(" • Свободно: ${formatBytesRu(state.freeStorageBytes)}")
+            if (state.totalStorageBytes > 0L) {
+                append(" из ${formatBytesRu(state.totalStorageBytes)}")
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(9.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Storage,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = summaryText,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = RezkaUiPalette.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        if (state.totalStorageBytes > 0L) {
+            val total = state.totalStorageBytes.coerceAtLeast(1L)
+            val rezkaBytes = state.totalDownloadedBytes.coerceIn(0L, total)
+            val freeBytes = state.freeStorageBytes.coerceIn(0L, total - rezkaBytes)
+            val otherBytes = (total - freeBytes - rezkaBytes).coerceAtLeast(0L)
+
+            val rawRezka = rezkaBytes.toFloat() / total.toFloat()
+            val rawOther = otherBytes.toFloat() / total.toFloat()
+            val rezkaFraction = when {
+                rezkaBytes <= 0L -> 0f
+                rawRezka < 0.02f -> 0.02f
+                else -> rawRezka
+            }
+            val otherFraction = rawOther.coerceAtMost((1f - rezkaFraction).coerceAtLeast(0f))
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(freeTrackColor)
+            ) {
+                val gapPx = 2.dp.toPx()
+                val totalW = size.width
+                val h = size.height
+                val otherW = if (otherFraction > 0f) (totalW * otherFraction).coerceAtLeast(2.dp.toPx()) else 0f
+                val rezkaW = if (rezkaFraction > 0f) (totalW * rezkaFraction).coerceAtLeast(4.dp.toPx()) else 0f
+
+                var x = 0f
+                if (rezkaW > 0f) {
+                    val drawW = rezkaW.coerceAtMost(totalW)
+                    drawRect(
+                        color = accentColor,
+                        topLeft = Offset(x, 0f),
+                        size = Size(drawW, h)
+                    )
+                    x += drawW + if (otherW > 0f) gapPx else 0f
+                }
+                if (otherW > 0f && x < totalW) {
+                    val drawW = otherW.coerceAtMost(totalW - x)
+                    drawRect(
+                        color = otherColor,
+                        topLeft = Offset(x, 0f),
+                        size = Size(drawW, h)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StorageLegendDot(color = accentColor, label = "RezkaFlow")
+                StorageLegendDot(color = otherColor, label = "Система")
+                StorageLegendDot(color = freeTrackColor, label = "Свободно")
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Скачано: ${state.completedTasks.size} • В очереди: ${state.activeTasks.size}",
+                fontSize = 11.sp,
+                color = RezkaUiPalette.TextSecondary
+            )
+            Text(
+                text = "Загрузки / RezkaFlow",
+                fontSize = 10.sp,
+                color = RezkaUiPalette.TextSecondary.copy(alpha = 0.85f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StorageLegendDot(
+    color: Color,
+    label: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = RezkaUiPalette.TextSecondary,
+            maxLines = 1
         )
     }
 }
@@ -732,7 +866,7 @@ private fun SeriesFolderCard(
                 shape = RoundedCornerShape(9.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = RezkaUiPalette.Accent,
-                    contentColor = Color.White
+                    contentColor = RezkaUiPalette.OnAccent
                 )
             ) {
                 Icon(
@@ -879,7 +1013,7 @@ private fun FolderEpisodeRow(
                 }
                 IconButton(onClick = onOpenExternal, modifier = Modifier.size(30.dp)) {
                     Icon(
-                        imageVector = Icons.Rounded.OpenInNew,
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                         contentDescription = "Внешний плеер",
                         tint = RezkaUiPalette.TextSecondary,
                         modifier = Modifier.size(16.dp)
@@ -917,13 +1051,10 @@ private fun ActiveDownloadCard(
     onRetry: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val progress = if (task.totalBytes > 0L) {
-        (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
-    } else null
-
+    val errorColor = RezkaUiPalette.Error
     val statusColor = when (task.status) {
         DownloadStatus.DOWNLOADING -> RezkaUiPalette.Accent
-        DownloadStatus.FAILED -> Color(0xFFFF6B6B)
+        DownloadStatus.FAILED -> errorColor
         DownloadStatus.PAUSED -> RezkaUiPalette.Gold
         else -> RezkaUiPalette.TextSecondary
     }
@@ -933,9 +1064,13 @@ private fun ActiveDownloadCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(RezkaUiPalette.Surface)
-            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(12.dp))
+            .border(
+                1.dp,
+                if (task.status == DownloadStatus.FAILED) errorColor.copy(alpha = 0.45f) else RezkaUiPalette.Border,
+                RoundedCornerShape(12.dp)
+            )
             .padding(10.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         AsyncImage(
@@ -943,8 +1078,8 @@ private fun ActiveDownloadCard(
             contentDescription = task.filmTitle,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .width(52.dp)
-                .height(74.dp)
+                .width(50.dp)
+                .height(72.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(RezkaUiPalette.Elevated)
         )
@@ -968,31 +1103,10 @@ private fun ActiveDownloadCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-
-            if (progress != null) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = statusColor,
-                    trackColor = RezkaUiPalette.Elevated
-                )
-            } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = statusColor,
-                    trackColor = RezkaUiPalette.Elevated
-                )
-            }
-
             Text(
                 text = formatDownloadStatusSummary(task),
                 fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
                 color = statusColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1001,12 +1115,17 @@ private fun ActiveDownloadCard(
                 Text(
                     text = task.errorMessage,
                     fontSize = 10.sp,
-                    color = if (task.status == DownloadStatus.FAILED) Color(0xFFFF8A80) else RezkaUiPalette.TextSecondary,
+                    color = if (task.status == DownloadStatus.FAILED) errorColor else RezkaUiPalette.TextSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
         }
+
+        DownloadProgressRing(
+            task = task,
+            statusColor = statusColor
+        )
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             when (task.status) {
@@ -1048,6 +1167,180 @@ private fun ActiveDownloadCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun DownloadProgressRing(
+    task: DownloadTaskInfo,
+    statusColor: Color
+) {
+    val trackColor = if (RezkaUiPalette.IsLight) {
+        RezkaUiPalette.Border.copy(alpha = 0.7f)
+    } else {
+        RezkaUiPalette.Elevated
+    }
+    val hasKnownTotal = task.totalBytes > 0L
+    val targetProgress = if (hasKnownTotal) {
+        (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(durationMillis = 250),
+        label = "dl_ring_progress"
+    )
+    val percent = if (hasKnownTotal) {
+        ((task.downloadedBytes * 100L) / task.totalBytes).toInt().coerceIn(0, 100)
+    } else {
+        0
+    }
+
+    Box(
+        modifier = Modifier.size(46.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (hasKnownTotal) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeWidth = 3.5.dp.toPx()
+                val diameter = size.minDimension - strokeWidth
+                val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+                val arcSize = Size(diameter, diameter)
+                drawArc(
+                    color = trackColor,
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = strokeWidth)
+                )
+                if (animatedProgress > 0f) {
+                    drawArc(
+                        color = statusColor,
+                        startAngle = -90f,
+                        sweepAngle = animatedProgress * 360f,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+                    )
+                }
+            }
+            Text(
+                text = "$percent%",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (task.status == DownloadStatus.DOWNLOADING) {
+                    RezkaUiPalette.TextPrimary
+                } else {
+                    statusColor
+                },
+                maxLines = 1
+            )
+        } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
+            CircularProgressIndicator(
+                color = statusColor,
+                trackColor = trackColor,
+                strokeWidth = 3.5.dp,
+                modifier = Modifier.size(42.dp)
+            )
+            Text(
+                text = "…",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = statusColor
+            )
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val strokeWidth = 3.5.dp.toPx()
+                val diameter = size.minDimension - strokeWidth
+                val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
+                drawArc(
+                    color = statusColor.copy(alpha = 0.35f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = Size(diameter, diameter),
+                    style = Stroke(width = strokeWidth)
+                )
+            }
+            Icon(
+                imageVector = if (task.status == DownloadStatus.FAILED) {
+                    Icons.Rounded.PriorityHigh
+                } else {
+                    Icons.Rounded.Pause
+                },
+                contentDescription = null,
+                tint = statusColor,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableCompletedDownloadCard(
+    item: CompletedEpisodeUi,
+    onPlay: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onRequestDelete: () -> Unit
+) {
+    val errorColor = RezkaUiPalette.Error
+    val onErrorColor = MaterialTheme.colorScheme.onError
+    val idleSwipeBg = errorColor.copy(alpha = if (RezkaUiPalette.IsLight) 0.14f else 0.22f)
+
+    val currentOnRequestDelete by rememberUpdatedState(onRequestDelete)
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                currentOnRequestDelete()
+            }
+            // Snap back until user confirms deletion in the dialog
+            false
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            val isTriggered = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+            val bgColor by animateColorAsState(
+                targetValue = if (isTriggered) errorColor else idleSwipeBg,
+                label = "download_swipe_bg"
+            )
+            val iconTint by animateColorAsState(
+                targetValue = if (isTriggered) onErrorColor else errorColor,
+                label = "download_swipe_icon"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Удалить файл",
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    ) {
+        CompletedDownloadCard(
+            item = item,
+            onPlay = onPlay,
+            onOpenExternal = onOpenExternal,
+            onDelete = onRequestDelete
+        )
     }
 }
 
@@ -1149,7 +1442,7 @@ private fun CompletedDownloadCard(
             }
             IconButton(onClick = onOpenExternal, modifier = Modifier.size(34.dp)) {
                 Icon(
-                    imageVector = Icons.Rounded.OpenInNew,
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                     contentDescription = "Внешний плеер",
                     tint = RezkaUiPalette.TextSecondary,
                     modifier = Modifier.size(18.dp)

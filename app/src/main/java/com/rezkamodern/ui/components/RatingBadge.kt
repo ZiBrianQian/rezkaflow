@@ -25,24 +25,33 @@ import com.rezkamodern.ui.theme.RezkaColors
 fun RatingBadge(
     label: String,
     rating: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPoster: Boolean = true
 ) {
     if (rating.isBlank()) return
 
+    val isLightSurface = !onPoster && RezkaColors.IsLight
     val labelColor = when {
-        label.contains("IMDb", ignoreCase = true) -> Color(0xFFF5C518)
-        label.contains("KP", ignoreCase = true) || label.contains("КП", ignoreCase = true) -> Color(0xFFFF8A3D)
-        label.contains("HR", ignoreCase = true) || label.contains("Rezka", ignoreCase = true) -> RezkaColors.AccentRed
+        label.contains("IMDb", ignoreCase = true) ->
+            if (isLightSurface) Color(0xFFB45309) else Color(0xFFF5C518)
+        label.contains("KP", ignoreCase = true) || label.contains("КП", ignoreCase = true) ->
+            if (isLightSurface) Color(0xFFC2410C) else Color(0xFFFF6B00)
+        label.contains("HR", ignoreCase = true) || label.contains("Rezka", ignoreCase = true) ->
+            if (isLightSurface) Color(0xFF0077A3) else Color(0xFF2CB5E8)
         else -> RezkaColors.Gold
     }
+
+    val containerBg = if (onPoster) Color(0xCC0D1117) else RezkaColors.SurfaceElevated
+    val borderColor = if (onPoster) Color.White.copy(alpha = 0.16f) else RezkaColors.Border
+    val valueColor = if (onPoster) Color.White else RezkaColors.TextPrimary
 
     val shape = RoundedCornerShape(6.dp)
     Row(
         modifier = modifier
             .clip(shape)
-            .background(RezkaColors.PillBackground)
-            .border(width = 0.5.dp, color = Color.White.copy(alpha = 0.14f), shape = shape)
-            .padding(horizontal = 5.dp, vertical = 2.dp),
+            .background(containerBg)
+            .border(width = 0.5.dp, color = borderColor, shape = shape)
+            .padding(horizontal = 6.dp, vertical = 2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
@@ -51,20 +60,20 @@ fun RatingBadge(
                 text = label,
                 color = labelColor,
                 fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 maxLines = 1
             )
         } else {
             Icon(
                 imageVector = Icons.Rounded.Star,
                 contentDescription = null,
-                tint = RezkaColors.Gold,
+                tint = labelColor,
                 modifier = Modifier.size(10.dp)
             )
         }
         Text(
             text = rating.trim(),
-            color = RezkaColors.TextPrimary,
+            color = valueColor,
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1

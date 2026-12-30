@@ -28,9 +28,42 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.rezkamodern.ui.theme.RezkaColors
+
+@Composable
+private fun AmbientIconBadge(
+    icon: ImageVector,
+    tint: Color,
+    ringAccent: Color
+) {
+    Box(
+        modifier = Modifier
+            .size(84.dp)
+            .clip(CircleShape)
+            .background(ringAccent.copy(alpha = 0.08f))
+            .border(1.dp, ringAccent.copy(alpha = 0.18f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(62.dp)
+                .clip(CircleShape)
+                .background(RezkaColors.SurfaceElevated)
+                .border(1.dp, RezkaColors.Border, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    }
+}
 
 @Composable
 fun ErrorState(
@@ -47,21 +80,11 @@ fun ErrorState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(RezkaColors.SurfaceElevated)
-                .border(1.dp, RezkaColors.Border, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.CloudOff,
-                contentDescription = null,
-                tint = RezkaColors.AccentRed,
-                modifier = Modifier.size(30.dp)
-            )
-        }
+        AmbientIconBadge(
+            icon = Icons.Rounded.CloudOff,
+            tint = RezkaColors.AccentRed,
+            ringAccent = RezkaColors.AccentRed
+        )
 
         Spacer(modifier = Modifier.height(16.dp))
 
@@ -86,10 +109,10 @@ fun ErrorState(
 
         Button(
             onClick = onRetry,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = RezkaColors.AccentRed,
-                contentColor = Color.White
+                contentColor = RezkaColors.OnAccent
             )
         ) {
             Icon(
@@ -101,7 +124,7 @@ fun ErrorState(
             Text(
                 text = "Повторить",
                 style = MaterialTheme.typography.labelLarge,
-                color = Color.White
+                color = RezkaColors.OnAccent
             )
         }
 
@@ -109,7 +132,7 @@ fun ErrorState(
             Spacer(modifier = Modifier.height(10.dp))
             OutlinedButton(
                 onClick = onSecondaryAction,
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, RezkaColors.Border),
                 colors = ButtonDefaults.outlinedButtonColors(
                     contentColor = RezkaColors.TextPrimary
@@ -129,7 +152,8 @@ fun ErrorState(
 fun EmptyState(
     title: String,
     subtitle: String = "",
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: ImageVector = Icons.Rounded.Inbox
 ) {
     Column(
         modifier = modifier
@@ -138,23 +162,13 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(60.dp)
-                .clip(CircleShape)
-                .background(RezkaColors.SurfaceElevated)
-                .border(1.dp, RezkaColors.Border, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Inbox,
-                contentDescription = null,
-                tint = RezkaColors.TextSecondary,
-                modifier = Modifier.size(28.dp)
-            )
-        }
+        AmbientIconBadge(
+            icon = icon,
+            tint = RezkaColors.AccentRed,
+            ringAccent = RezkaColors.AccentRed
+        )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
             text = title,

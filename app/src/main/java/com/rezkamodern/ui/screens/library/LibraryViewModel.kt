@@ -66,6 +66,9 @@ class LibraryViewModel(
         .map { list -> list.filter { it.status == DownloadStatus.COMPLETED } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val localBookmarks: StateFlow<List<FilmItem>> = downloadFacade.localBookmarksFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
     private var bookmarkFilmsJob: Job? = null
     private var updatesLoadedOnce = false
 
@@ -121,6 +124,30 @@ class LibraryViewModel(
     fun removeWatchHistory(key: String) {
         viewModelScope.launch {
             downloadFacade.deleteWatchProgress(key)
+        }
+    }
+
+    fun restoreWatchHistory(progress: WatchProgressInfo) {
+        viewModelScope.launch {
+            downloadFacade.saveWatchProgress(progress)
+        }
+    }
+
+    fun toggleLocalBookmark(film: FilmItem) {
+        viewModelScope.launch {
+            downloadFacade.toggleLocalBookmark(film)
+        }
+    }
+
+    fun removeLocalBookmark(url: String) {
+        viewModelScope.launch {
+            downloadFacade.removeLocalBookmark(url)
+        }
+    }
+
+    fun restoreLocalBookmark(film: FilmItem) {
+        viewModelScope.launch {
+            downloadFacade.addLocalBookmark(film)
         }
     }
 

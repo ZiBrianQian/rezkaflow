@@ -28,7 +28,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -87,7 +86,8 @@ fun LoginDialog(
                         focusedTextColor = RezkaUiPalette.TextPrimary,
                         unfocusedTextColor = RezkaUiPalette.TextPrimary,
                         focusedLabelColor = RezkaUiPalette.Accent,
-                        unfocusedLabelColor = RezkaUiPalette.TextSecondary
+                        unfocusedLabelColor = RezkaUiPalette.TextSecondary,
+                        cursorColor = RezkaUiPalette.Accent
                     )
                 )
 
@@ -121,14 +121,15 @@ fun LoginDialog(
                         focusedTextColor = RezkaUiPalette.TextPrimary,
                         unfocusedTextColor = RezkaUiPalette.TextPrimary,
                         focusedLabelColor = RezkaUiPalette.Accent,
-                        unfocusedLabelColor = RezkaUiPalette.TextSecondary
+                        unfocusedLabelColor = RezkaUiPalette.TextSecondary,
+                        cursorColor = RezkaUiPalette.Accent
                     )
                 )
 
                 if (!errorMessage.isNullOrBlank()) {
                     Text(
                         text = errorMessage,
-                        color = Color(0xFFFF6B6B),
+                        color = RezkaUiPalette.Error,
                         style = MaterialTheme.typography.bodySmall
                     )
                 }
@@ -141,12 +142,12 @@ fun LoginDialog(
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = RezkaUiPalette.Accent,
-                    contentColor = Color.White
+                    contentColor = RezkaUiPalette.OnAccent
                 )
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = RezkaUiPalette.OnAccent,
                         modifier = Modifier.size(16.dp),
                         strokeWidth = 2.dp
                     )

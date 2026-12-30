@@ -7,12 +7,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rezkamodern.data.prefs.UserSettings
+import com.rezkamodern.domain.model.ThemeMode
 import com.rezkamodern.ui.navigation.RezkaNavHost
 import com.rezkamodern.ui.theme.RezkaFlowTheme
 
@@ -39,8 +42,25 @@ class MainActivity : ComponentActivity() {
             val settings by container.appSettings.settingsFlow.collectAsStateWithLifecycle(
                 initialValue = UserSettings()
             )
+            val systemDark = isSystemInDarkTheme()
+            val isLight = when (ThemeMode.fromKey(settings.themeMode)) {
+                ThemeMode.LIGHT -> true
+                ThemeMode.SYSTEM -> !systemDark
+                ThemeMode.DARK, ThemeMode.AMOLED -> false
+            }
+            LaunchedEffect(isLight) {
+                val barStyle = if (isLight) {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
             RezkaFlowTheme(
-                amoledBlack = settings.amoledBlack,
+                themeMode = settings.themeMode,
                 accentColorKey = settings.accentColorKey
             ) {
                 RezkaNavHost(

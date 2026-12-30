@@ -1,14 +1,24 @@
 package com.rezkamodern.ui.navigation
 
 import android.net.Uri
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,28 +48,31 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,6 +117,8 @@ internal object NavRoutes {
         "browse?title=${Uri.encode(title)}&url=${Uri.encode(url)}"
 }
 
+val LocalNavDockBottomPadding = compositionLocalOf { 0.dp }
+
 private data class TopLevelDestination(
     val route: String,
     val label: String,
@@ -139,15 +154,32 @@ private val topLevelDestinations = listOf(
 )
 
 internal object RezkaUiPalette {
-    val Background: Color get() = RezkaColors.Background
-    val Surface: Color get() = RezkaColors.Surface
-    val Elevated: Color get() = RezkaColors.SurfaceElevated
-    val Border: Color get() = RezkaColors.Border
-    val Accent: Color get() = RezkaColors.AccentRed
-    val TextPrimary = Color(0xFFF5F6FA)
-    val TextSecondary = Color(0xFF9CA3B4)
-    val Gold = Color(0xFFF5B400)
-    val Success = Color(0xFF4CAF50)
+    val IsLight: Boolean
+        @Composable @ReadOnlyComposable get() = RezkaColors.IsLight
+    val Background: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.Background
+    val Surface: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.Surface
+    val Elevated: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.SurfaceElevated
+    val Border: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.Border
+    val Accent: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.AccentRed
+    val OnAccent: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.OnAccent
+    val TextPrimary: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.TextPrimary
+    val TextSecondary: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.TextSecondary
+    val Gold: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.Gold
+    val Success: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.Success
+    val Error: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.Error
+    val DockBackground: Color
+        @Composable @ReadOnlyComposable get() = RezkaColors.DockBackground
 }
 
 internal fun adaptiveGridColumns(screenWidthDp: Int): Int = when {
@@ -250,7 +282,7 @@ internal fun formatDownloadStatusSummary(task: DownloadTaskInfo): String {
             }
         }
         DownloadStatus.PAUSED -> {
-            val base = if (task.totalBytes > 0L) {
+            if (task.totalBytes > 0L) {
                 val pct = ((task.downloadedBytes * 100L) / task.totalBytes).toInt().coerceIn(0, 100)
                 "Пауза • $pct% (${formatBytesRu(task.downloadedBytes)} / ${formatBytesRu(task.totalBytes)})"
             } else if (task.downloadedBytes > 0L) {
@@ -258,7 +290,6 @@ internal fun formatDownloadStatusSummary(task: DownloadTaskInfo): String {
             } else {
                 "Пауза"
             }
-            base
         }
         DownloadStatus.FAILED -> "Ошибка"
         DownloadStatus.COMPLETED -> "Скачано • ${formatBytesRu(task.totalBytes.coerceAtLeast(task.downloadedBytes))}"
@@ -323,11 +354,13 @@ fun RezkaNavHost(
     val primaryActive = activeDownloads.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
         ?: activeDownloads.firstOrNull()
     val activeDownloadCount = activeDownloads.size
-    val showMiniBar = currentRoute != NavRoutes.DOWNLOADS && primaryActive != null
+    val miniBarTask = if (currentRoute != NavRoutes.DOWNLOADS) primaryActive else null
+    val showMiniBar = miniBarTask != null
 
     val isTopLevelRoute = topLevelDestinations.any { it.route == currentRoute }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
     val useNavRail = screenWidthDp >= 600
+    val currentRoutes = currentDestination?.hierarchy?.mapNotNull { it.route }?.toSet() ?: emptySet()
 
     val navigateTopLevel: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -380,89 +413,117 @@ fun RezkaNavHost(
         }
     }
 
-    if (useNavRail) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(RezkaUiPalette.Background)
-        ) {
-            if (isTopLevelRoute) {
-                RezkaNavigationRail(
-                    destinations = topLevelDestinations,
-                    currentDestinationRoute = currentDestination?.hierarchy?.mapNotNull { it.route }?.toSet()
-                        ?: emptySet(),
-                    activeDownloadCount = activeDownloadCount,
-                    onNavigate = navigateTopLevel
-                )
-                VerticalDivider(color = RezkaUiPalette.Border, thickness = 1.dp)
-            }
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+    val bottomDockPadding = if (useNavRail) {
+        if (showMiniBar) 62.dp else 0.dp
+    } else {
+        (if (isTopLevelRoute) 96.dp else 0.dp) + (if (showMiniBar) 62.dp else 0.dp)
+    }
+
+    CompositionLocalProvider(LocalNavDockBottomPadding provides bottomDockPadding) {
+        if (useNavRail) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(RezkaUiPalette.Background)
+            ) {
+                if (isTopLevelRoute) {
+                    RezkaNavigationRail(
+                        destinations = topLevelDestinations,
+                        currentDestinationRoute = currentRoutes,
+                        activeDownloadCount = activeDownloadCount,
+                        onNavigate = navigateTopLevel
+                    )
+                    VerticalDivider(color = RezkaUiPalette.Border, thickness = 1.dp)
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     RezkaNavGraph(
                         navController = navController,
                         container = container,
-                        bottomBarShown = false,
                         onOpenDetail = openDetail,
                         onOpenBrowse = openBrowse,
                         onOpenDownloads = openDownloads,
                         onOpenSettings = openSettings,
                         onBack = { navController.popBackStack() }
                     )
-                }
-                if (showMiniBar && primaryActive != null) {
-                    ActiveDownloadMiniBar(
-                        task = primaryActive,
-                        extraCount = (activeDownloadCount - 1).coerceAtLeast(0),
-                        addNavBarInset = true,
-                        onClick = openDownloads
-                    )
-                }
-            }
-        }
-    } else {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            containerColor = RezkaUiPalette.Background,
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (showMiniBar || isTopLevelRoute) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        if (showMiniBar && primaryActive != null) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showMiniBar,
+                        enter = slideInVertically(tween(240)) { it } + fadeIn(tween(180)),
+                        exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(140)),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        if (miniBarTask != null) {
                             ActiveDownloadMiniBar(
-                                task = primaryActive,
+                                task = miniBarTask,
                                 extraCount = (activeDownloadCount - 1).coerceAtLeast(0),
-                                addNavBarInset = !isTopLevelRoute,
                                 onClick = openDownloads
-                            )
-                        }
-                        if (isTopLevelRoute) {
-                            RezkaBottomBar(
-                                destinations = topLevelDestinations,
-                                currentDestinationRoute = currentDestination?.hierarchy?.mapNotNull { it.route }?.toSet()
-                                    ?: emptySet(),
-                                activeDownloadCount = activeDownloadCount,
-                                onNavigate = navigateTopLevel
                             )
                         }
                     }
                 }
             }
-        ) { innerPadding ->
+        } else {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = innerPadding.calculateBottomPadding())
+                    .background(RezkaUiPalette.Background)
             ) {
                 RezkaNavGraph(
                     navController = navController,
                     container = container,
-                    bottomBarShown = isTopLevelRoute,
                     onOpenDetail = openDetail,
                     onOpenBrowse = openBrowse,
                     onOpenDownloads = openDownloads,
                     onOpenSettings = openSettings,
                     onBack = { navController.popBackStack() }
                 )
+
+                if (showMiniBar || isTopLevelRoute) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        AnimatedVisibility(
+                            visible = showMiniBar,
+                            enter = slideInVertically(tween(240)) { it / 2 } + fadeIn(tween(180)),
+                            exit = slideOutVertically(tween(180)) { it / 2 } + fadeOut(tween(140))
+                        ) {
+                            if (miniBarTask != null) {
+                                ActiveDownloadMiniBar(
+                                    task = miniBarTask,
+                                    extraCount = (activeDownloadCount - 1).coerceAtLeast(0),
+                                    onClick = openDownloads
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(
+                            visible = isTopLevelRoute,
+                            enter = slideInVertically(
+                                animationSpec = spring(
+                                    dampingRatio = 0.85f,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ) { it } + fadeIn(tween(180)),
+                            exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140))
+                        ) {
+                            RezkaFloatingBottomDock(
+                                destinations = topLevelDestinations,
+                                currentDestinationRoute = currentRoutes,
+                                activeDownloadCount = activeDownloadCount,
+                                onNavigate = navigateTopLevel
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -472,7 +533,6 @@ fun RezkaNavHost(
 private fun ActiveDownloadMiniBar(
     task: DownloadTaskInfo,
     extraCount: Int,
-    addNavBarInset: Boolean,
     onClick: () -> Unit
 ) {
     val progress = if (task.totalBytes > 0L) {
@@ -489,11 +549,25 @@ private fun ActiveDownloadMiniBar(
         }
     }
 
+    val pillShape = RoundedCornerShape(20.dp)
+    val shadowColor = if (RezkaUiPalette.IsLight) {
+        Color.Black.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.45f)
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(RezkaUiPalette.Elevated)
-            .then(if (addNavBarInset) Modifier.navigationBarsPadding() else Modifier)
+            .shadow(
+                elevation = 10.dp,
+                shape = pillShape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor
+            )
+            .clip(pillShape)
+            .background(RezkaUiPalette.DockBackground)
+            .border(1.dp, RezkaUiPalette.Border, pillShape)
             .clickable(onClick = onClick)
     ) {
         if (progress != null) {
@@ -503,7 +577,7 @@ private fun ActiveDownloadMiniBar(
                     .fillMaxWidth()
                     .height(2.5.dp),
                 color = RezkaUiPalette.Accent,
-                trackColor = RezkaUiPalette.Border
+                trackColor = RezkaUiPalette.Border.copy(alpha = 0.6f)
             )
         } else {
             LinearProgressIndicator(
@@ -511,13 +585,13 @@ private fun ActiveDownloadMiniBar(
                     .fillMaxWidth()
                     .height(2.5.dp),
                 color = RezkaUiPalette.Accent,
-                trackColor = RezkaUiPalette.Border
+                trackColor = RezkaUiPalette.Border.copy(alpha = 0.6f)
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -546,14 +620,14 @@ private fun ActiveDownloadMiniBar(
             }
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(RezkaUiPalette.Accent.copy(alpha = 0.16f))
-                    .border(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(RezkaUiPalette.Accent.copy(alpha = 0.14f))
+                    .border(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Загрузки",
+                    text = "Открыть",
                     color = RezkaUiPalette.TextPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold
@@ -571,47 +645,100 @@ private fun ActiveDownloadMiniBar(
 }
 
 @Composable
-private fun RezkaBottomBar(
+private fun RezkaFloatingBottomDock(
     destinations: List<TopLevelDestination>,
     currentDestinationRoute: Set<String>,
     activeDownloadCount: Int,
     onNavigate: (String) -> Unit
 ) {
-    androidx.compose.foundation.layout.Column(
-        modifier = Modifier.background(RezkaUiPalette.Surface)
+    val haptic = LocalHapticFeedback.current
+    val dockShape = RoundedCornerShape(28.dp)
+    val shadowColor = if (RezkaUiPalette.IsLight) {
+        Color.Black.copy(alpha = 0.14f)
+    } else {
+        Color.Black.copy(alpha = 0.55f)
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = 16.dp,
+                shape = dockShape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor
+            )
+            .clip(dockShape)
+            .background(RezkaUiPalette.DockBackground)
+            .border(1.dp, RezkaUiPalette.Border, dockShape)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        HorizontalDivider(color = RezkaUiPalette.Border, thickness = 0.5.dp)
-        NavigationBar(
-            containerColor = RezkaUiPalette.Surface,
-            tonalElevation = 0.dp
-        ) {
-            destinations.forEach { dest ->
-                val selected = dest.route in currentDestinationRoute
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onNavigate(dest.route) },
-                    icon = {
-                        NavTabIcon(
-                            dest = dest,
-                            selected = selected,
-                            activeDownloadCount = activeDownloadCount
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = dest.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = RezkaUiPalette.TextPrimary,
-                        selectedTextColor = RezkaUiPalette.TextPrimary,
-                        indicatorColor = RezkaUiPalette.Accent.copy(alpha = 0.22f),
-                        unselectedIconColor = RezkaUiPalette.TextSecondary,
-                        unselectedTextColor = RezkaUiPalette.TextSecondary
+        destinations.forEach { dest ->
+            val selected = dest.route in currentDestinationRoute
+            val indicatorColor by animateColorAsState(
+                targetValue = if (selected) {
+                    RezkaUiPalette.Accent.copy(alpha = if (RezkaUiPalette.IsLight) 0.14f else 0.22f)
+                } else {
+                    Color.Transparent
+                },
+                animationSpec = tween(220),
+                label = "dock_indicator_bg"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) RezkaUiPalette.Accent else RezkaUiPalette.TextSecondary,
+                animationSpec = tween(180),
+                label = "dock_item_tint"
+            )
+            val iconScale by animateFloatAsState(
+                targetValue = if (selected) 1.08f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "dock_icon_scale"
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(indicatorColor)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            if (!selected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            onNavigate(dest.route)
+                        }
                     )
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        scaleX = iconScale
+                        scaleY = iconScale
+                    }
+                ) {
+                    NavTabIcon(
+                        dest = dest,
+                        selected = selected,
+                        activeDownloadCount = activeDownloadCount,
+                        tint = contentColor
+                    )
+                }
+                Text(
+                    text = dest.label,
+                    color = if (selected) RezkaUiPalette.TextPrimary else RezkaUiPalette.TextSecondary,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
@@ -648,7 +775,8 @@ private fun RezkaNavigationRail(
                     NavTabIcon(
                         dest = dest,
                         selected = selected,
-                        activeDownloadCount = activeDownloadCount
+                        activeDownloadCount = activeDownloadCount,
+                        tint = if (selected) RezkaUiPalette.Accent else RezkaUiPalette.TextSecondary
                     )
                 },
                 label = {
@@ -660,9 +788,9 @@ private fun RezkaNavigationRail(
                     )
                 },
                 colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = RezkaUiPalette.TextPrimary,
+                    selectedIconColor = RezkaUiPalette.Accent,
                     selectedTextColor = RezkaUiPalette.TextPrimary,
-                    indicatorColor = RezkaUiPalette.Accent.copy(alpha = 0.22f),
+                    indicatorColor = RezkaUiPalette.Accent.copy(alpha = 0.2f),
                     unselectedIconColor = RezkaUiPalette.TextSecondary,
                     unselectedTextColor = RezkaUiPalette.TextSecondary
                 )
@@ -675,7 +803,8 @@ private fun RezkaNavigationRail(
 private fun NavTabIcon(
     dest: TopLevelDestination,
     selected: Boolean,
-    activeDownloadCount: Int
+    activeDownloadCount: Int,
+    tint: Color
 ) {
     val iconVector = if (selected) dest.selectedIcon else dest.unselectedIcon
     if (dest.route == NavRoutes.DOWNLOADS && activeDownloadCount > 0) {
@@ -683,27 +812,55 @@ private fun NavTabIcon(
             badge = {
                 Badge(
                     containerColor = RezkaUiPalette.Accent,
-                    contentColor = Color.White
+                    contentColor = RezkaUiPalette.OnAccent
                 ) {
                     Text(
                         text = if (activeDownloadCount > 99) "99+" else activeDownloadCount.toString(),
-                        fontSize = 10.sp
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
         ) {
-            Icon(imageVector = iconVector, contentDescription = dest.label)
+            Icon(
+                imageVector = iconVector,
+                contentDescription = dest.label,
+                tint = tint,
+                modifier = Modifier.size(22.dp)
+            )
         }
     } else {
-        Icon(imageVector = iconVector, contentDescription = dest.label)
+        Icon(
+            imageVector = iconVector,
+            contentDescription = dest.label,
+            tint = tint,
+            modifier = Modifier.size(22.dp)
+        )
     }
 }
+
+private fun pushEnterTransition() =
+    slideInHorizontally(animationSpec = tween(260)) { it / 5 } +
+        fadeIn(animationSpec = tween(220)) +
+        scaleIn(initialScale = 0.97f, animationSpec = tween(260))
+
+private fun pushExitTransition() =
+    fadeOut(animationSpec = tween(160)) +
+        scaleOut(targetScale = 0.98f, animationSpec = tween(220))
+
+private fun pushPopEnterTransition() =
+    slideInHorizontally(animationSpec = tween(220)) { -it / 8 } +
+        fadeIn(animationSpec = tween(200))
+
+private fun pushPopExitTransition() =
+    slideOutHorizontally(animationSpec = tween(240)) { it / 5 } +
+        fadeOut(animationSpec = tween(180)) +
+        scaleOut(targetScale = 0.97f, animationSpec = tween(220))
 
 @Composable
 private fun RezkaNavGraph(
     navController: NavHostController,
     container: AppContainer,
-    bottomBarShown: Boolean,
     onOpenDetail: (String) -> Unit,
     onOpenBrowse: (String, String) -> Unit,
     onOpenDownloads: () -> Unit,
@@ -713,10 +870,10 @@ private fun RezkaNavGraph(
     NavHost(
         navController = navController,
         startDestination = NavRoutes.HOME,
-        enterTransition = { fadeIn(animationSpec = tween(180)) },
-        exitTransition = { fadeOut(animationSpec = tween(140)) },
-        popEnterTransition = { EnterTransition.None + fadeIn(animationSpec = tween(160)) },
-        popExitTransition = { ExitTransition.None + fadeOut(animationSpec = tween(140)) }
+        enterTransition = { fadeIn(animationSpec = tween(200)) },
+        exitTransition = { fadeOut(animationSpec = tween(150)) },
+        popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+        popExitTransition = { fadeOut(animationSpec = tween(150)) }
     ) {
         composable(NavRoutes.HOME) {
             HomeScreen(
@@ -728,7 +885,8 @@ private fun RezkaNavGraph(
         composable(NavRoutes.SEARCH) {
             SearchScreen(
                 container = container,
-                onFilmClick = onOpenDetail
+                onFilmClick = onOpenDetail,
+                onOpenBrowse = onOpenBrowse
             )
         }
         composable(NavRoutes.LIBRARY) {
@@ -751,7 +909,11 @@ private fun RezkaNavGraph(
                     type = NavType.StringType
                     defaultValue = ""
                 }
-            )
+            ),
+            enterTransition = { pushEnterTransition() },
+            exitTransition = { pushExitTransition() },
+            popEnterTransition = { pushPopEnterTransition() },
+            popExitTransition = { pushPopExitTransition() }
         ) { entry ->
             val encodedUrl = entry.arguments?.getString("url").orEmpty()
             val filmUrl = Uri.decode(encodedUrl)
@@ -776,7 +938,11 @@ private fun RezkaNavGraph(
                     type = NavType.StringType
                     defaultValue = ""
                 }
-            )
+            ),
+            enterTransition = { pushEnterTransition() },
+            exitTransition = { pushExitTransition() },
+            popEnterTransition = { pushPopEnterTransition() },
+            popExitTransition = { pushPopExitTransition() }
         ) { entry ->
             val encodedTitle = entry.arguments?.getString("title").orEmpty()
             val encodedUrl = entry.arguments?.getString("url").orEmpty()
@@ -788,7 +954,13 @@ private fun RezkaNavGraph(
                 onFilmClick = onOpenDetail
             )
         }
-        composable(NavRoutes.SETTINGS) {
+        composable(
+            route = NavRoutes.SETTINGS,
+            enterTransition = { pushEnterTransition() },
+            exitTransition = { pushExitTransition() },
+            popEnterTransition = { pushPopEnterTransition() },
+            popExitTransition = { pushPopExitTransition() }
+        ) {
             SettingsScreen(
                 container = container,
                 onBack = onBack

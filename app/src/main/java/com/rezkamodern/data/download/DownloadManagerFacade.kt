@@ -5,12 +5,14 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.work.WorkManager
 import com.rezkamodern.data.local.AppDatabase
 import com.rezkamodern.data.local.entity.DownloadEntity
+import com.rezkamodern.data.local.entity.LocalBookmarkEntity
 import com.rezkamodern.data.local.entity.SearchHistoryEntity
 import com.rezkamodern.data.local.entity.WatchProgressEntity
 import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.domain.model.DownloadRequest
 import com.rezkamodern.domain.model.DownloadStatus
 import com.rezkamodern.domain.model.DownloadTaskInfo
+import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.WatchProgressInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -26,6 +28,7 @@ class DownloadManagerFacade(
     private val downloadDao = database.downloadDao()
     private val watchProgressDao = database.watchProgressDao()
     private val searchHistoryDao = database.searchHistoryDao()
+    private val localBookmarkDao = database.localBookmarkDao()
 
     val downloadsFlow: Flow<List<DownloadTaskInfo>> =
         downloadDao.observeAll().map { entities -> entities.map { it.toDomain() } }
@@ -35,6 +38,12 @@ class DownloadManagerFacade(
 
     val searchHistoryFlow: Flow<List<String>> =
         searchHistoryDao.observeAll().map { entities -> entities.map { it.query } }
+
+    val localBookmarksFlow: Flow<List<FilmItem>> =
+        localBookmarkDao.observeAll().map { entities -> entities.map { it.toFilmItem() } }
+
+    val localBookmarkUrlsFlow: Flow<Set<String>> =
+        localBookmarkDao.observeUrls().map { urls -> urls.toSet() }
 
     fun observeCompletedForFilm(filmId: Int): Flow<List<DownloadTaskInfo>> =
         downloadDao.observeCompletedForFilm(filmId).map { entities -> entities.map { it.toDomain() } }
@@ -244,6 +253,31 @@ class DownloadManagerFacade(
 
     suspend fun clearSearchHistory() = withContext(Dispatchers.IO) {
         searchHistoryDao.clearAll()
+    }
+
+    suspend fun toggleLocalBookmark(film: FilmItem): Boolean = withContext(Dispatchers.IO) {
+        val url = film.url.trim()
+        if (url.isEmpty()) return@withContext false
+        val existing = localBookmarkDao.getByUrl(url)
+        if (existing != null) {
+            localBookmarkDao.deleteByUrl(url)
+            false
+        } else {
+            localBookmarkDao.upsert(LocalBookmarkEntity.fromFilmItem(film.copy(url = url)))
+            true
+        }
+    }
+
+    suspend fun addLocalBookmark(film: FilmItem) = withContext(Dispatchers.IO) {
+        val url = film.url.trim()
+        if (url.isEmpty()) return@withContext
+        localBookmarkDao.upsert(LocalBookmarkEntity.fromFilmItem(film.copy(url = url)))
+    }
+
+    suspend fun removeLocalBookmark(url: String) = withContext(Dispatchers.IO) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return@withContext
+        localBookmarkDao.deleteByUrl(clean)
     }
 
     fun getTotalDownloadedBytes(tasks: List<DownloadTaskInfo>): Long {

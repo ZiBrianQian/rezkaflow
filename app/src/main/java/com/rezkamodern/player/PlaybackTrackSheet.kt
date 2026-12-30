@@ -1,5 +1,6 @@
 package com.rezkamodern.player
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,9 +23,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
@@ -163,7 +166,10 @@ fun PlaybackTrackSheet(
         sheetState = sheetState,
         containerColor = sheetBg,
         contentColor = textPrimary,
-        scrimColor = Color.Black.copy(alpha = 0.6f)
+        scrimColor = Color.Black.copy(alpha = 0.65f),
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(color = textSecondary.copy(alpha = 0.45f))
+        }
     ) {
         Column(
             modifier = Modifier
@@ -516,20 +522,25 @@ private fun SelectableChip(
     onClick: () -> Unit
 ) {
     val accent = RezkaColors.AccentRed
-    val bg = if (selected) accent.copy(alpha = 0.22f) else RezkaColors.SurfaceElevated
-    val border = if (selected) accent.copy(alpha = 0.8f) else RezkaColors.Border
+    val onAccent = MaterialTheme.colorScheme.onPrimary
+    val surfaceElevated = RezkaColors.SurfaceElevated
+    val borderColor = RezkaColors.Border
+    val textSecondary = RezkaColors.TextSecondary
+    val bg = if (selected) accent else surfaceElevated
+    val border = if (selected) accent else borderColor
+    val textColor = if (selected) onAccent else textSecondary
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .border(BorderStroke(1.dp, border), RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (selected) RezkaColors.TextPrimary else RezkaColors.TextSecondary,
+            color = textColor,
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1
@@ -548,20 +559,25 @@ private fun SheetOptionRow(
     locked: Boolean = false
 ) {
     val accent = RezkaColors.AccentRed
-    val bgColor = if (selected) accent.copy(alpha = 0.16f) else RezkaColors.SurfaceElevated
+    val surfaceElevated = RezkaColors.SurfaceElevated
+    val textPrimary = RezkaColors.TextPrimary
+    val gold = RezkaColors.Gold
+    val bgColor = if (selected) accent.copy(alpha = 0.16f) else surfaceElevated
+    val borderColor = if (selected) accent.copy(alpha = 0.5f) else Color.Transparent
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.5f)
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
+            .border(BorderStroke(1.dp, borderColor), RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = label,
-            color = if (selected) RezkaColors.TextPrimary else RezkaColors.TextPrimary.copy(alpha = 0.9f),
+            color = if (selected) textPrimary else textPrimary.copy(alpha = 0.9f),
             fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             modifier = Modifier.weight(1f)
@@ -583,7 +599,7 @@ private fun SheetOptionRow(
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = "Недоступно",
-                tint = RezkaColors.Gold,
+                tint = gold,
                 modifier = Modifier.size(18.dp)
             )
         } else if (selected) {

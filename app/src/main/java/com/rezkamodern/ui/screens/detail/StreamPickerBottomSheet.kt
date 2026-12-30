@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckBox
 import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -32,7 +34,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -361,7 +362,7 @@ fun StreamPickerBottomSheet(
                                                 Icon(
                                                     imageVector = Icons.Rounded.Star,
                                                     contentDescription = "Премиум",
-                                                    tint = RezkaUiPalette.Gold,
+                                                    tint = if (isSelected) RezkaUiPalette.OnAccent else RezkaUiPalette.Gold,
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                             }
@@ -380,7 +381,7 @@ fun StreamPickerBottomSheet(
                                         containerColor = RezkaUiPalette.Surface,
                                         labelColor = RezkaUiPalette.TextSecondary,
                                         selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = Color.White
+                                        selectedLabelColor = RezkaUiPalette.OnAccent
                                     ),
                                     border = BorderStroke(
                                         1.dp,
@@ -473,7 +474,7 @@ fun StreamPickerBottomSheet(
                                             containerColor = RezkaUiPalette.Surface,
                                             labelColor = RezkaUiPalette.TextSecondary,
                                             selectedContainerColor = RezkaUiPalette.Accent,
-                                            selectedLabelColor = Color.White
+                                            selectedLabelColor = RezkaUiPalette.OnAccent
                                         ),
                                         border = BorderStroke(
                                             1.dp,
@@ -582,7 +583,7 @@ fun StreamPickerBottomSheet(
                                             containerColor = RezkaUiPalette.Surface,
                                             labelColor = RezkaUiPalette.TextSecondary,
                                             selectedContainerColor = RezkaUiPalette.Accent,
-                                            selectedLabelColor = Color.White
+                                            selectedLabelColor = RezkaUiPalette.OnAccent
                                         ),
                                         border = BorderStroke(
                                             1.dp,
@@ -608,6 +609,12 @@ fun StreamPickerBottomSheet(
                                         } ?: state.filmDownloads.firstOrNull { dl ->
                                             dl.season == ep.seasonId && dl.episode == ep.episodeId
                                         }
+                                        val epProgress = state.episodeProgressMap["${ep.seasonId}_${ep.episodeId}"]
+                                        val watchFraction = if (epProgress != null && epProgress.durationMs > 0L) {
+                                            (epProgress.positionMs.toFloat() / epProgress.durationMs.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            0f
+                                        }
 
                                         EpisodePill(
                                             label = ep.episodeId,
@@ -615,6 +622,7 @@ fun StreamPickerBottomSheet(
                                             multiSelectMode = mode == StreamPickerMode.DOWNLOAD && isMultiSelectMode,
                                             checked = isChecked,
                                             downloadStatus = dlInfo?.status,
+                                            watchProgressFraction = watchFraction,
                                             onClick = {
                                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 if (mode == StreamPickerMode.DOWNLOAD && isMultiSelectMode) {
@@ -670,14 +678,14 @@ fun StreamPickerBottomSheet(
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(RezkaUiPalette.Surface)
-                                    .border(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                    .border(1.dp, RezkaUiPalette.Error.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                                     .padding(12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = state.streamError,
-                                    color = RezkaUiPalette.TextSecondary,
+                                    color = RezkaUiPalette.Error,
                                     style = MaterialTheme.typography.bodySmall,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -727,7 +735,7 @@ fun StreamPickerBottomSheet(
                                             containerColor = RezkaUiPalette.Surface,
                                             labelColor = RezkaUiPalette.TextSecondary,
                                             selectedContainerColor = RezkaUiPalette.Accent,
-                                            selectedLabelColor = Color.White,
+                                            selectedLabelColor = RezkaUiPalette.OnAccent,
                                             disabledContainerColor = RezkaUiPalette.Surface.copy(alpha = 0.5f),
                                             disabledLabelColor = RezkaUiPalette.TextSecondary.copy(alpha = 0.5f)
                                         ),
@@ -764,7 +772,7 @@ fun StreamPickerBottomSheet(
                                     containerColor = RezkaUiPalette.Surface,
                                     labelColor = RezkaUiPalette.TextSecondary,
                                     selectedContainerColor = RezkaUiPalette.Accent,
-                                    selectedLabelColor = Color.White
+                                    selectedLabelColor = RezkaUiPalette.OnAccent
                                 ),
                                 border = BorderStroke(
                                     1.dp,
@@ -782,7 +790,7 @@ fun StreamPickerBottomSheet(
                                         containerColor = RezkaUiPalette.Surface,
                                         labelColor = RezkaUiPalette.TextSecondary,
                                         selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = Color.White
+                                        selectedLabelColor = RezkaUiPalette.OnAccent
                                     ),
                                     border = BorderStroke(
                                         1.dp,
@@ -895,8 +903,13 @@ fun StreamPickerBottomSheet(
                         } else {
                             RezkaUiPalette.Accent
                         },
-                        contentColor = Color.White,
-                        disabledContainerColor = RezkaUiPalette.Border
+                        contentColor = if (smartTask?.status == DownloadStatus.COMPLETED) {
+                            Color.White
+                        } else {
+                            RezkaUiPalette.OnAccent
+                        },
+                        disabledContainerColor = RezkaUiPalette.Border,
+                        disabledContentColor = RezkaUiPalette.TextSecondary
                     )
                 ) {
                     Icon(
@@ -928,7 +941,7 @@ fun StreamPickerBottomSheet(
                         border = BorderStroke(1.dp, RezkaUiPalette.Border)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.OpenInNew,
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = null,
                             tint = RezkaUiPalette.TextPrimary,
                             modifier = Modifier.size(16.dp)
@@ -986,7 +999,7 @@ private fun PickerDownloadStatusCard(
     val statusColor = when (task.status) {
         DownloadStatus.DOWNLOADING -> RezkaUiPalette.Accent
         DownloadStatus.COMPLETED -> RezkaUiPalette.Success
-        DownloadStatus.FAILED -> Color(0xFFFF6B6B)
+        DownloadStatus.FAILED -> RezkaUiPalette.Error
         DownloadStatus.PAUSED -> RezkaUiPalette.Gold
         else -> RezkaUiPalette.TextSecondary
     }
@@ -1102,7 +1115,7 @@ private fun PickerDownloadStatusCard(
         if (!task.errorMessage.isNullOrBlank()) {
             Text(
                 text = task.errorMessage,
-                color = if (task.status == DownloadStatus.FAILED) Color(0xFFFF8A80) else RezkaUiPalette.TextSecondary,
+                color = if (task.status == DownloadStatus.FAILED) RezkaUiPalette.Error else RezkaUiPalette.TextSecondary,
                 fontSize = 10.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -1140,12 +1153,17 @@ private fun EpisodePill(
     downloadStatus: DownloadStatus?,
     onClick: () -> Unit,
     multiSelectMode: Boolean = false,
-    checked: Boolean = false
+    checked: Boolean = false,
+    watchProgressFraction: Float = 0f
 ) {
     val isHighlighted = if (multiSelectMode) checked else selected
+    val isWatched = watchProgressFraction >= 0.85f
+    val isInProgress = watchProgressFraction >= 0.03f && !isWatched
+    val onAccent = RezkaUiPalette.OnAccent
+
     Box(
         modifier = Modifier
-            .height(38.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 if (isHighlighted) RezkaUiPalette.Accent else RezkaUiPalette.Surface
@@ -1155,7 +1173,7 @@ private fun EpisodePill(
                 color = when {
                     isHighlighted -> RezkaUiPalette.Accent
                     downloadStatus == DownloadStatus.COMPLETED -> RezkaUiPalette.Success
-                    downloadStatus == DownloadStatus.FAILED -> Color(0xFFFF6B6B)
+                    downloadStatus == DownloadStatus.FAILED -> RezkaUiPalette.Error
                     downloadStatus == DownloadStatus.PAUSED -> RezkaUiPalette.Gold
                     downloadStatus == DownloadStatus.DOWNLOADING || downloadStatus == DownloadStatus.QUEUED ->
                         RezkaUiPalette.Accent.copy(alpha = 0.7f)
@@ -1164,10 +1182,11 @@ private fun EpisodePill(
                 shape = RoundedCornerShape(10.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center
     ) {
         Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -1175,13 +1194,20 @@ private fun EpisodePill(
                 Icon(
                     imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
                     contentDescription = null,
-                    tint = if (checked) Color.White else RezkaUiPalette.TextSecondary,
+                    tint = if (checked) onAccent else RezkaUiPalette.TextSecondary,
                     modifier = Modifier.size(16.dp)
+                )
+            } else if (isWatched) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Просмотрено",
+                    tint = if (isHighlighted) onAccent else RezkaUiPalette.Success,
+                    modifier = Modifier.size(14.dp)
                 )
             }
             Text(
                 text = "Сер. $label",
-                color = if (isHighlighted) Color.White else RezkaUiPalette.TextPrimary,
+                color = if (isHighlighted) onAccent else RezkaUiPalette.TextPrimary,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium
             )
@@ -1190,20 +1216,43 @@ private fun EpisodePill(
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = "Скачано",
-                        tint = if (isHighlighted) Color.White else RezkaUiPalette.Success,
+                        tint = if (isHighlighted) onAccent else RezkaUiPalette.Success,
                         modifier = Modifier.size(14.dp)
                     )
                 }
 
                 DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
                     CircularProgressIndicator(
-                        color = if (isHighlighted) Color.White else RezkaUiPalette.Accent,
+                        color = if (isHighlighted) onAccent else RezkaUiPalette.Accent,
                         modifier = Modifier.size(12.dp),
                         strokeWidth = 1.8.dp
                     )
                 }
 
                 else -> Unit
+            }
+        }
+
+        if (isInProgress) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(
+                        if (isHighlighted) {
+                            onAccent.copy(alpha = 0.28f)
+                        } else {
+                            RezkaUiPalette.Border.copy(alpha = 0.7f)
+                        }
+                    )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(watchProgressFraction.coerceIn(0.03f, 0.85f))
+                        .height(3.dp)
+                        .background(if (isHighlighted) onAccent else RezkaUiPalette.Accent)
+                )
             }
         }
     }

@@ -6,6 +6,7 @@ import com.rezkamodern.data.download.DownloadManagerFacade
 import com.rezkamodern.data.network.MirrorManager
 import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.data.repository.RezkaRepository
+import com.rezkamodern.domain.model.CatalogLayoutMode
 import com.rezkamodern.domain.model.CatalogSort
 import com.rezkamodern.domain.model.CategoriesCatalog
 import com.rezkamodern.domain.model.DownloadStatus
@@ -13,9 +14,12 @@ import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.FilmType
 import com.rezkamodern.domain.model.SeasonItem
+import com.rezkamodern.domain.model.StreamBundle
+import com.rezkamodern.domain.model.ThemeMode
 import com.rezkamodern.domain.model.VoiceItem
 import com.rezkamodern.domain.model.WatchProgressInfo
 import com.rezkamodern.player.PlayerLaunchArgs
+import com.rezkamodern.ui.navigation.buildWatchProgressKey
 import com.rezkamodern.ui.navigation.pickPreferredStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -56,13 +60,14 @@ data class HomeUiState(
     val categoriesError: String? = null,
     val activeMirror: String = "",
     val quickResumingKey: String? = null,
+    val quickStartingHeroUrl: String? = null,
     val isSwitchingMirror: Boolean = false
 )
 
 class HomeViewModel(
     private val repository: RezkaRepository,
     private val appSettings: AppSettings,
-    downloadFacade: DownloadManagerFacade
+    private val downloadFacade: DownloadManagerFacade
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -78,8 +83,22 @@ class HomeViewModel(
         .map { list -> list.filter { it.status == DownloadStatus.COMPLETED } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val localBookmarkUrls: StateFlow<Set<String>> = downloadFacade.localBookmarkUrlsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val catalogLayout: StateFlow<CatalogLayoutMode> = appSettings.settingsFlow
+        .map { CatalogLayoutMode.fromKey(it.catalogLayout) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CatalogLayoutMode.GRID_3)
+
+    val themeMode: StateFlow<ThemeMode> = appSettings.settingsFlow
+        .map { ThemeMode.fromKey(it.themeMode) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.DARK)
+
     private var catalogJob: Job? = null
     private var quickResumeJob: Job? = null
+    private var quickWatchJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -298,6 +317,199 @@ class HomeViewModel(
                 _uiState.update { current ->
                     if (current.quickResumingKey == progress.key) {
                         current.copy(quickResumingKey = null)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
+    fun toggleLocalBookmark(film: FilmItem) {
+        viewModelScope.launch {
+            val added = downloadFacade.toggleLocalBookmark(film)
+            _events.emit(
+                HomeEvent.ShowMessage(
+                    if (added) "Добавлено в избранное" else "Удалено из избранного"
+                )
+            )
+        }
+    }
+
+    fun cycleCatalogLayout() {
+        viewModelScope.launch {
+            val current = CatalogLayoutMode.fromKey(appSettings.getCurrent().catalogLayout)
+            val next = when (current) {
+                CatalogLayoutMode.GRID_3 -> CatalogLayoutMode.GRID_2
+                CatalogLayoutMode.GRID_2 -> CatalogLayoutMode.LIST
+                CatalogLayoutMode.LIST -> CatalogLayoutMode.GRID_3
+            }
+            appSettings.setCatalogLayout(next.key)
+        }
+    }
+
+    fun quickToggleLightDark() {
+        viewModelScope.launch {
+            val current = ThemeMode.fromKey(appSettings.getCurrent().themeMode)
+            val next = if (current == ThemeMode.LIGHT) ThemeMode.DARK else ThemeMode.LIGHT
+            appSettings.setThemeMode(next.key)
+        }
+    }
+
+    fun quickWatchFilm(film: FilmItem) {
+        if (film.url.isBlank()) return
+        if (_uiState.value.quickStartingHeroUrl == film.url) return
+        quickWatchJob?.cancel()
+        quickWatchJob = viewModelScope.launch {
+            _uiState.update { it.copy(quickStartingHeroUrl = film.url) }
+            try {
+                val settings = appSettings.getCurrent()
+                val details = repository.getFilmDetails(film.url).getOrNull()
+                if (details == null || details.isPendingRelease) {
+                    _events.emit(HomeEvent.OpenFilmFallback(film.url))
+                    return@launch
+                }
+
+                val voiceItem = details.voices.firstOrNull { it.id == details.lastVoiceId }
+                    ?: details.voices.firstOrNull { it.isActive }
+                    ?: details.voices.firstOrNull { !it.isPremium }
+                    ?: details.voices.firstOrNull()
+
+                if (voiceItem == null) {
+                    _events.emit(HomeEvent.OpenFilmFallback(film.url))
+                    return@launch
+                }
+
+                val isSeries = details.isSeries || details.defaultSeasons.isNotEmpty()
+                val seasons: List<SeasonItem> = if (isSeries) {
+                    when {
+                        voiceItem.id == details.lastVoiceId &&
+                            details.defaultSeasons.isNotEmpty() -> details.defaultSeasons
+                        else -> repository.getSeasons(details.id, voiceItem).getOrNull()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: details.defaultSeasons
+                    }
+                } else {
+                    emptyList()
+                }
+
+                val targetEpisodeItem = if (isSeries) {
+                    val lastS = details.lastSeason
+                    val lastE = details.lastEpisode
+                    val fromLast = if (!lastS.isNullOrBlank() && !lastE.isNullOrBlank()) {
+                        seasons.firstOrNull { it.seasonId == lastS }
+                            ?.episodes
+                            ?.firstOrNull { it.episodeId == lastE }
+                    } else {
+                        null
+                    }
+                    fromLast ?: seasons.firstOrNull { it.episodes.isNotEmpty() }?.episodes?.firstOrNull()
+                } else {
+                    null
+                }
+
+                if (isSeries && targetEpisodeItem == null) {
+                    _events.emit(HomeEvent.OpenFilmFallback(film.url))
+                    return@launch
+                }
+
+                val targetSeason = targetEpisodeItem?.seasonId
+                val targetEpisode = targetEpisodeItem?.episodeId
+
+                val bundle: StreamBundle? = if (isSeries) {
+                    repository.getEpisodeStreams(
+                        filmId = details.id,
+                        voice = voiceItem,
+                        season = targetSeason.orEmpty(),
+                        episode = targetEpisode.orEmpty()
+                    ).getOrNull()
+                } else {
+                    if (voiceItem.id == details.lastVoiceId && details.defaultStreams.isNotEmpty()) {
+                        StreamBundle(
+                            streams = details.defaultStreams,
+                            subtitles = details.defaultSubtitles,
+                            thumbnailsUrl = details.defaultThumbnailsUrl
+                        )
+                    } else {
+                        repository.getMovieStreams(
+                            filmId = details.id,
+                            voice = voiceItem
+                        ).getOrNull()
+                    }
+                }
+
+                val unlockedStreams = bundle?.streams
+                    ?.filter { !it.isPremiumLocked && !it.bestPlayUrl.isNullOrBlank() }
+                    .orEmpty()
+                val chosenStream = if (unlockedStreams.isNotEmpty()) {
+                    pickPreferredStream(unlockedStreams, settings.preferredQuality)
+                } else {
+                    null
+                }
+                val playUrl = chosenStream?.bestPlayUrl
+
+                if (bundle == null || chosenStream == null || playUrl.isNullOrBlank()) {
+                    _events.emit(HomeEvent.OpenFilmFallback(film.url))
+                    return@launch
+                }
+
+                val progressKey = buildWatchProgressKey(
+                    filmId = details.id,
+                    voiceId = voiceItem.id,
+                    season = targetSeason,
+                    episode = targetEpisode
+                )
+                val savedProgress = downloadFacade.getWatchProgress(progressKey)
+                val startPositionMs = if (savedProgress != null && savedProgress.positionMs > 0L) {
+                    if (savedProgress.durationMs > 0L && savedProgress.positionMs >= savedProgress.durationMs - 15_000L) {
+                        0L
+                    } else {
+                        savedProgress.positionMs
+                    }
+                } else {
+                    0L
+                }
+
+                val (nextSeason, nextEpisode) = if (isSeries) {
+                    findNextEpisode(seasons, targetSeason, targetEpisode)
+                } else {
+                    null to null
+                }
+
+                val args = PlayerLaunchArgs(
+                    filmId = details.id,
+                    filmUrl = details.url.ifBlank { film.url },
+                    filmTitle = details.title.ifBlank { film.title },
+                    posterUrl = details.posterUrl.ifBlank { film.posterUrl },
+                    voiceId = voiceItem.id,
+                    voiceName = voiceItem.name,
+                    season = targetSeason,
+                    episode = targetEpisode,
+                    quality = chosenStream.quality,
+                    streamUrl = playUrl,
+                    isHls = playUrl.contains(".m3u8", ignoreCase = true) || chosenStream.mp4Url == null,
+                    isLocalFile = false,
+                    startPositionMs = startPositionMs,
+                    qualities = unlockedStreams,
+                    subtitles = bundle.subtitles,
+                    nextSeason = nextSeason,
+                    nextEpisode = nextEpisode,
+                    voiceCamrip = voiceItem.isCamrip,
+                    voiceAds = voiceItem.isAds,
+                    voiceDirector = voiceItem.isDirector,
+                    voices = details.voices,
+                    seasons = seasons,
+                    thumbnailsUrl = bundle.thumbnailsUrl ?: details.defaultThumbnailsUrl
+                )
+                _events.emit(HomeEvent.OpenPlayer(args))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.emit(HomeEvent.OpenFilmFallback(film.url))
+            } finally {
+                _uiState.update { current ->
+                    if (current.quickStartingHeroUrl == film.url) {
+                        current.copy(quickStartingHeroUrl = null)
                     } else {
                         current
                     }

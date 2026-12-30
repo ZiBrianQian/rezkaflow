@@ -1,5 +1,8 @@
 package com.rezkamodern.ui.screens.library
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,11 +30,13 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
@@ -45,36 +50,50 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.rezkamodern.di.AppContainer
+import com.rezkamodern.domain.model.BookmarkCategory
 import com.rezkamodern.domain.model.DownloadTaskInfo
+import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.SeriesUpdateEntry
 import com.rezkamodern.domain.model.WatchLaterItem
 import com.rezkamodern.domain.model.WatchProgressInfo
@@ -83,7 +102,9 @@ import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
+import com.rezkamodern.ui.components.QuickPreviewSheet
 import com.rezkamodern.ui.components.ShimmerFilmGrid
+import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.adaptiveGridColumns
 import com.rezkamodern.ui.navigation.formatDurationMs
@@ -91,6 +112,7 @@ import com.rezkamodern.ui.navigation.singleViewModelFactory
 import com.rezkamodern.ui.screens.settings.LoginDialog
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -112,9 +134,31 @@ fun LibraryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     val completedDownloads by viewModel.completedDownloads.collectAsStateWithLifecycle()
+    val localBookmarks by viewModel.localBookmarks.collectAsStateWithLifecycle()
+    val localBookmarkUrls = remember(localBookmarks) { localBookmarks.map { it.url }.toSet() }
+
     val context = LocalContext.current
     val columns = adaptiveGridColumns(LocalConfiguration.current.screenWidthDp)
+    val navDockBottom = LocalNavDockBottomPadding.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
     var showLoginDialog by rememberSaveable { mutableStateOf(false) }
+    var previewFilm by remember { mutableStateOf<FilmItem?>(null) }
+
+    val tabs = remember { listOf("Продолжить", "Избранное", "Обновления") }
+    val pagerState = rememberPagerState(
+        initialPage = state.selectedTab.coerceIn(0, tabs.lastIndex),
+        pageCount = { tabs.size }
+    )
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { page ->
+                viewModel.selectTab(page)
+            }
+    }
 
     val openProgress: (WatchProgressInfo) -> Unit = { progress ->
         val localMatch: DownloadTaskInfo? = completedDownloads.firstOrNull { dl ->
@@ -148,84 +192,191 @@ fun LibraryScreen(
         }
     }
 
-    val tabs = listOf("Продолжить", "Закладки", "Обновления")
+    val handleRemoveHistory: (WatchProgressInfo) -> Unit = { progress ->
+        viewModel.removeWatchHistory(progress.key)
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "Удалено из истории",
+                actionLabel = "Отменить",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreWatchHistory(progress)
+            }
+        }
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(RezkaUiPalette.Background)
-            .windowInsetsPadding(WindowInsets.statusBars)
-    ) {
-        Text(
-            text = "Библиотека",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = RezkaUiPalette.TextPrimary,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
-        )
+    val shareFilm: (FilmItem) -> Unit = { film ->
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, film.title)
+            putExtra(Intent.EXTRA_TEXT, "${film.title}\n${film.url}")
+        }
+        try {
+            context.startActivity(Intent.createChooser(shareIntent, "Поделиться"))
+        } catch (_: ActivityNotFoundException) {
+        }
+    }
 
-        TabRow(
-            selectedTabIndex = state.selectedTab,
-            containerColor = RezkaUiPalette.Background,
-            contentColor = RezkaUiPalette.TextPrimary,
-            indicator = { tabPositions ->
-                TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(tabPositions[state.selectedTab]),
-                    color = RezkaUiPalette.Accent
-                )
-            },
-            divider = { HorizontalDivider(color = RezkaUiPalette.Border) }
-        ) {
-            tabs.forEachIndexed { index, label ->
-                Tab(
-                    selected = state.selectedTab == index,
-                    onClick = { viewModel.selectTab(index) },
-                    text = {
-                        Text(
-                            text = label,
-                            fontWeight = if (state.selectedTab == index) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    },
-                    selectedContentColor = RezkaUiPalette.TextPrimary,
-                    unselectedContentColor = RezkaUiPalette.TextSecondary
+    Scaffold(
+        containerColor = RezkaUiPalette.Background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = navDockBottom)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = RezkaUiPalette.Elevated,
+                    contentColor = RezkaUiPalette.TextPrimary,
+                    actionColor = RezkaUiPalette.Accent,
+                    shape = RoundedCornerShape(12.dp)
                 )
             }
         }
-
-        when (state.selectedTab) {
-            0 -> ContinueTab(
-                watchHistory = watchHistory,
-                watchLaterItems = state.watchLaterItems,
-                isLoggedIn = state.userSettings.isLoggedIn,
-                isRefreshing = state.isLoadingWatchLater,
-                onRefresh = viewModel::refreshContinue,
-                onResume = openProgress,
-                onRemoveHistory = viewModel::removeWatchHistory,
-                onFilmClick = onFilmClick
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .windowInsetsPadding(WindowInsets.statusBars)
+        ) {
+            Text(
+                text = "Библиотека",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = RezkaUiPalette.TextPrimary,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
             )
 
-            1 -> BookmarksTab(
-                state = state,
-                columns = columns,
-                onLoginClick = {
-                    viewModel.clearLoginError()
-                    showLoginDialog = true
+            val activeTabIndex = pagerState.currentPage.coerceIn(0, tabs.lastIndex)
+            TabRow(
+                selectedTabIndex = activeTabIndex,
+                containerColor = RezkaUiPalette.Background,
+                contentColor = RezkaUiPalette.TextPrimary,
+                indicator = { tabPositions ->
+                    if (tabPositions.isNotEmpty()) {
+                        TabRowDefaults.SecondaryIndicator(
+                            modifier = Modifier.tabIndicatorOffset(tabPositions[activeTabIndex]),
+                            color = RezkaUiPalette.Accent
+                        )
+                    }
                 },
-                onSelectCategory = viewModel::selectBookmarkCategory,
-                onRefresh = viewModel::refreshBookmarks,
-                onLoadMore = viewModel::loadMoreBookmarks,
-                onFilmClick = onFilmClick
-            )
+                divider = { HorizontalDivider(color = RezkaUiPalette.Border) }
+            ) {
+                tabs.forEachIndexed { index, label ->
+                    val selected = activeTabIndex == index
+                    Tab(
+                        selected = selected,
+                        onClick = {
+                            viewModel.selectTab(index)
+                            scope.launch { pagerState.animateScrollToPage(index) }
+                        },
+                        text = {
+                            Text(
+                                text = label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        selectedContentColor = RezkaUiPalette.TextPrimary,
+                        unselectedContentColor = RezkaUiPalette.TextSecondary
+                    )
+                }
+            }
 
-            2 -> UpdatesTab(
-                state = state,
-                onRefresh = { viewModel.loadSeriesUpdates(isRefresh = true) },
-                onRetry = { viewModel.loadSeriesUpdates(isRefresh = false) },
-                onFilmClick = onFilmClick,
-                onOpenSettings = onOpenSettings
-            )
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                when (page) {
+                    0 -> ContinueTab(
+                        watchHistory = watchHistory,
+                        watchLaterItems = state.watchLaterItems,
+                        isLoggedIn = state.userSettings.isLoggedIn,
+                        isRefreshing = state.isLoadingWatchLater,
+                        navDockBottom = navDockBottom,
+                        onRefresh = viewModel::refreshContinue,
+                        onResume = openProgress,
+                        onRemoveHistory = handleRemoveHistory,
+                        onFilmClick = onFilmClick
+                    )
+
+                    1 -> FavoritesTab(
+                        state = state,
+                        localBookmarks = localBookmarks,
+                        localBookmarkUrls = localBookmarkUrls,
+                        columns = columns,
+                        navDockBottom = navDockBottom,
+                        onLoginClick = {
+                            viewModel.clearLoginError()
+                            showLoginDialog = true
+                        },
+                        onSelectCategory = viewModel::selectBookmarkCategory,
+                        onRefresh = viewModel::refreshBookmarks,
+                        onLoadMore = viewModel::loadMoreBookmarks,
+                        onFilmClick = onFilmClick,
+                        onFilmLongClick = { film -> previewFilm = film }
+                    )
+
+                    2 -> UpdatesTab(
+                        state = state,
+                        navDockBottom = navDockBottom,
+                        onRefresh = { viewModel.loadSeriesUpdates(isRefresh = true) },
+                        onRetry = { viewModel.loadSeriesUpdates(isRefresh = false) },
+                        onFilmClick = onFilmClick,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
+            }
         }
+    }
+
+    previewFilm?.let { film ->
+        val isBookmarked = film.url in localBookmarkUrls
+        QuickPreviewSheet(
+            film = film,
+            isBookmarked = isBookmarked,
+            onOpen = {
+                previewFilm = null
+                onFilmClick(film.url)
+            },
+            onToggleBookmark = {
+                val wasBookmarked = film.url in localBookmarkUrls
+                if (wasBookmarked) {
+                    viewModel.removeLocalBookmark(film.url)
+                    previewFilm = null
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        val result = snackbarHostState.showSnackbar(
+                            message = "Удалено из избранного",
+                            actionLabel = "Отменить",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            viewModel.restoreLocalBookmark(film)
+                        }
+                    }
+                } else {
+                    viewModel.toggleLocalBookmark(film)
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(
+                            message = "Добавлено в избранное",
+                            duration = SnackbarDuration.Short
+                        )
+                    }
+                }
+            },
+            onShare = {
+                previewFilm = null
+                shareFilm(film)
+            },
+            onDismiss = { previewFilm = null }
+        )
     }
 
     if (showLoginDialog) {
@@ -249,9 +400,10 @@ private fun ContinueTab(
     watchLaterItems: List<WatchLaterItem>,
     isLoggedIn: Boolean,
     isRefreshing: Boolean,
+    navDockBottom: Dp,
     onRefresh: () -> Unit,
     onResume: (WatchProgressInfo) -> Unit,
-    onRemoveHistory: (String) -> Unit,
+    onRemoveHistory: (WatchProgressInfo) -> Unit,
     onFilmClick: (String) -> Unit
 ) {
     PullToRefreshBox(
@@ -265,12 +417,17 @@ private fun ContinueTab(
                 subtitle = "Начните смотреть фильм или сериал — прогресс сохранится локально даже без интернета",
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(24.dp)
+                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp + navDockBottom)
             )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 16.dp,
+                    bottom = 24.dp + navDockBottom
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (watchHistory.isNotEmpty()) {
@@ -287,10 +444,10 @@ private fun ContinueTab(
                         items = watchHistory,
                         key = { "hist_${it.key}" }
                     ) { progress ->
-                        WatchHistoryRow(
+                        SwipeableWatchHistoryItem(
                             progress = progress,
                             onClick = { onResume(progress) },
-                            onDelete = { onRemoveHistory(progress.key) }
+                            onRemove = { onRemoveHistory(progress) }
                         )
                     }
                 }
@@ -317,6 +474,68 @@ private fun ContinueTab(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableWatchHistoryItem(
+    progress: WatchProgressInfo,
+    onClick: () -> Unit,
+    onRemove: () -> Unit
+) {
+    val errorColor = RezkaUiPalette.Error
+    val onErrorColor = MaterialTheme.colorScheme.onError
+    val idleSwipeBg = errorColor.copy(alpha = if (RezkaUiPalette.IsLight) 0.14f else 0.22f)
+
+    val currentOnRemove by rememberUpdatedState(onRemove)
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                currentOnRemove()
+                true
+            } else {
+                false
+            }
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
+        backgroundContent = {
+            val isTriggered = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+            val bgColor by animateColorAsState(
+                targetValue = if (isTriggered) errorColor else idleSwipeBg,
+                label = "history_swipe_bg"
+            )
+            val iconTint by animateColorAsState(
+                targetValue = if (isTriggered) onErrorColor else errorColor,
+                label = "history_swipe_icon"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Удалить из истории",
+                    tint = iconTint,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    ) {
+        WatchHistoryRow(
+            progress = progress,
+            onClick = onClick,
+            onDelete = onRemove
+        )
     }
 }
 
@@ -482,72 +701,249 @@ private fun WatchLaterRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BookmarksTab(
+private fun FavoritesTab(
     state: LibraryUiState,
+    localBookmarks: List<FilmItem>,
+    localBookmarkUrls: Set<String>,
     columns: Int,
+    navDockBottom: Dp,
     onLoginClick: () -> Unit,
-    onSelectCategory: (com.rezkamodern.domain.model.BookmarkCategory) -> Unit,
+    onSelectCategory: (BookmarkCategory) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
-    onFilmClick: (String) -> Unit
+    onFilmClick: (String) -> Unit,
+    onFilmLongClick: (FilmItem) -> Unit
 ) {
-    if (!state.userSettings.isLoggedIn) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
+    val isLoggedIn = state.userSettings.isLoggedIn
+    var selectedSource by rememberSaveable { mutableIntStateOf(0) }
+    val showRemote = isLoggedIn && selectedSource == 1
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (isLoggedIn) {
+            FavoritesSourceSwitcher(
+                localCount = localBookmarks.size,
+                selectedIndex = selectedSource,
+                onSelect = { selectedSource = it }
+            )
+        }
+
+        if (showRemote) {
+            RemoteBookmarksContent(
+                state = state,
+                localBookmarkUrls = localBookmarkUrls,
+                columns = columns,
+                navDockBottom = navDockBottom,
+                onSelectCategory = onSelectCategory,
+                onRefresh = onRefresh,
+                onLoadMore = onLoadMore,
+                onFilmClick = onFilmClick,
+                onFilmLongClick = onFilmLongClick
+            )
+        } else {
+            LocalFavoritesGrid(
+                localBookmarks = localBookmarks,
+                columns = columns,
+                isLoggedIn = isLoggedIn,
+                navDockBottom = navDockBottom,
+                onLoginClick = onLoginClick,
+                onFilmClick = onFilmClick,
+                onFilmLongClick = onFilmLongClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun FavoritesSourceSwitcher(
+    localCount: Int,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(12.dp))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        val options = listOf("Локальные ($localCount)", "Аккаунт HDRezka")
+        options.forEachIndexed { index, title ->
+            val selected = selectedIndex == index
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Surface,
+                label = "fav_source_pill_bg"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) RezkaUiPalette.OnAccent else RezkaUiPalette.TextSecondary,
+                label = "fav_source_pill_content"
+            )
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(RezkaUiPalette.Surface)
-                    .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(16.dp))
-                    .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .weight(1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(bgColor)
+                    .clickable { onSelect(index) }
+                    .padding(vertical = 8.dp, horizontal = 10.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Bookmark,
-                    contentDescription = null,
-                    tint = RezkaUiPalette.Accent,
-                    modifier = Modifier.size(44.dp)
-                )
                 Text(
-                    text = "Войдите в аккаунт",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = RezkaUiPalette.TextPrimary
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = "Закладки и список «Смотрю позже» синхронизируются с вашим аккаунтом HDRezka",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RezkaUiPalette.TextSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Button(
-                    onClick = onLoginClick,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = RezkaUiPalette.Accent,
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Login,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Войти")
-                }
             }
         }
-        return
     }
+}
 
+@Composable
+private fun LocalFavoritesGrid(
+    localBookmarks: List<FilmItem>,
+    columns: Int,
+    isLoggedIn: Boolean,
+    navDockBottom: Dp,
+    onLoginClick: () -> Unit,
+    onFilmClick: (String) -> Unit,
+    onFilmLongClick: (FilmItem) -> Unit
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(columns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = if (isLoggedIn) 2.dp else 10.dp,
+            bottom = 24.dp + navDockBottom
+        ),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!isLoggedIn) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "cloud_sync_banner") {
+                CompactCloudSyncCard(onLoginClick = onLoginClick)
+            }
+        }
+
+        if (localBookmarks.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "local_fav_empty") {
+                EmptyState(
+                    title = "В избранном пока пусто",
+                    subtitle = if (isLoggedIn) {
+                        "Сохраняйте фильмы локально или переключитесь на «Аккаунт HDRezka»"
+                    } else {
+                        "Удерживайте любой постер или добавляйте фильмы со страницы — работает без входа и офлайн"
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 48.dp)
+                )
+            }
+        } else {
+            items(localBookmarks, key = { "local_${it.url}" }) { film ->
+                FilmCard(
+                    film = film,
+                    isBookmarked = true,
+                    onClick = { onFilmClick(film.url) },
+                    onLongClick = { onFilmLongClick(film) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactCloudSyncCard(
+    onLoginClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(RezkaUiPalette.Accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CloudSync,
+                contentDescription = null,
+                tint = RezkaUiPalette.Accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "Войти в HDRezka для облачной синхронизации",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = RezkaUiPalette.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = "Локальное избранное доступно всегда",
+                fontSize = 11.sp,
+                color = RezkaUiPalette.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Button(
+            onClick = onLoginClick,
+            shape = RoundedCornerShape(10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            modifier = Modifier.height(34.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = RezkaUiPalette.Accent,
+                contentColor = RezkaUiPalette.OnAccent
+            )
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Login,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(
+                text = "Войти",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RemoteBookmarksContent(
+    state: LibraryUiState,
+    localBookmarkUrls: Set<String>,
+    columns: Int,
+    navDockBottom: Dp,
+    onSelectCategory: (BookmarkCategory) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onFilmClick: (String) -> Unit,
+    onFilmLongClick: (FilmItem) -> Unit
+) {
     val gridState = rememberLazyGridState()
     LaunchedEffect(gridState) {
         snapshotFlow {
@@ -564,7 +960,7 @@ private fun BookmarksTab(
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.bookmarkCategories.isNotEmpty()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(state.bookmarkCategories, key = { it.id }) { cat ->
@@ -583,7 +979,7 @@ private fun BookmarksTab(
                             containerColor = RezkaUiPalette.Surface,
                             labelColor = RezkaUiPalette.TextSecondary,
                             selectedContainerColor = RezkaUiPalette.Accent,
-                            selectedLabelColor = Color.White
+                            selectedLabelColor = RezkaUiPalette.OnAccent
                         ),
                         border = BorderStroke(
                             1.dp,
@@ -603,7 +999,12 @@ private fun BookmarksTab(
                 state = gridState,
                 columns = GridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = 6.dp,
+                    bottom = 24.dp + navDockBottom
+                ),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -640,7 +1041,12 @@ private fun BookmarksTab(
 
                     else -> {
                         items(state.bookmarkFilms, key = { it.url }) { film ->
-                            FilmCard(film = film, onClick = { onFilmClick(film.url) })
+                            FilmCard(
+                                film = film,
+                                isBookmarked = film.url in localBookmarkUrls,
+                                onClick = { onFilmClick(film.url) },
+                                onLongClick = { onFilmLongClick(film) }
+                            )
                         }
                         if (state.isLoadingMoreBookmarks) {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "bm_more") {
@@ -669,6 +1075,7 @@ private fun BookmarksTab(
 @Composable
 private fun UpdatesTab(
     state: LibraryUiState,
+    navDockBottom: Dp,
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
     onFilmClick: (String) -> Unit,
@@ -682,7 +1089,9 @@ private fun UpdatesTab(
         when {
             state.isLoadingUpdates && state.updateGroups.isEmpty() -> {
                 Box(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = navDockBottom),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(color = RezkaUiPalette.Accent)
@@ -697,7 +1106,7 @@ private fun UpdatesTab(
                     onSecondaryAction = onOpenSettings,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp)
+                        .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp + navDockBottom)
                 )
             }
 
@@ -707,14 +1116,19 @@ private fun UpdatesTab(
                     subtitle = "Потяните вниз, чтобы обновить ленту новых серий",
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp)
+                        .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp + navDockBottom)
                 )
             }
 
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 16.dp,
+                        bottom = 24.dp + navDockBottom
+                    ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     state.updateGroups.forEach { group ->

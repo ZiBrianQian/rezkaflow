@@ -11,10 +11,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -28,7 +31,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rezkamodern.domain.model.CategoriesCatalog
@@ -53,12 +55,18 @@ fun CategoryFilterSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = RezkaUiPalette.Elevated,
-        contentColor = RezkaUiPalette.TextPrimary
+        contentColor = RezkaUiPalette.TextPrimary,
+        dragHandle = {
+            BottomSheetDefaults.DragHandle(
+                color = RezkaUiPalette.TextSecondary.copy(alpha = 0.45f)
+            )
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = 580.dp)
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp)
         ) {
@@ -78,9 +86,16 @@ fun CategoryFilterSheet(
                         onClick = {
                             onClearCategory()
                             onDismiss()
-                        }
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = RezkaUiPalette.Accent
+                        )
                     ) {
-                        Text(text = "Сбросить", color = RezkaUiPalette.Accent)
+                        Text(
+                            text = "Сбросить",
+                            fontWeight = FontWeight.SemiBold,
+                            color = RezkaUiPalette.Accent
+                        )
                     }
                 }
             }
@@ -136,10 +151,14 @@ fun CategoryFilterSheet(
                                             onClick = {
                                                 onSelectCategory(group.title, group.url)
                                                 onDismiss()
-                                            }
+                                            },
+                                            colors = ButtonDefaults.textButtonColors(
+                                                contentColor = RezkaUiPalette.Accent
+                                            )
                                         ) {
                                             Text(
                                                 text = "Все",
+                                                fontWeight = FontWeight.SemiBold,
                                                 color = RezkaUiPalette.Accent
                                             )
                                         }
@@ -162,15 +181,16 @@ fun CategoryFilterSheet(
                                                 label = {
                                                     Text(
                                                         text = genre.name,
-                                                        style = MaterialTheme.typography.labelMedium
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
                                                     )
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
                                                 colors = FilterChipDefaults.filterChipColors(
                                                     containerColor = RezkaUiPalette.Surface,
-                                                    labelColor = RezkaUiPalette.TextSecondary,
+                                                    labelColor = RezkaUiPalette.TextPrimary,
                                                     selectedContainerColor = RezkaUiPalette.Accent,
-                                                    selectedLabelColor = Color.White
+                                                    selectedLabelColor = RezkaUiPalette.OnAccent
                                                 ),
                                                 border = BorderStroke(
                                                     width = 1.dp,

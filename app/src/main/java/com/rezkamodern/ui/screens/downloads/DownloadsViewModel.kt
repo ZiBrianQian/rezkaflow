@@ -58,6 +58,7 @@ data class DownloadsUiState(
     val completedEntries: List<CompletedDownloadEntry> = emptyList(),
     val totalDownloadedBytes: Long = 0L,
     val freeStorageBytes: Long = 0L,
+    val totalStorageBytes: Long = 0L,
     val activeRunningCount: Int = 0,
     val pausedCount: Int = 0
 )
@@ -184,12 +185,15 @@ class DownloadsViewModel(
             }
             .sortedByDescending { it.sortTimestamp }
 
+        val (freeStorageBytes, totalStorageBytes) = readStorageStats()
+
         DownloadsUiState(
             activeTasks = active,
             completedTasks = completed,
             completedEntries = completedEntries,
             totalDownloadedBytes = downloadFacade.getTotalDownloadedBytes(all),
-            freeStorageBytes = readAvailableStorageBytes(),
+            freeStorageBytes = freeStorageBytes,
+            totalStorageBytes = totalStorageBytes,
             activeRunningCount = activeRunningCount,
             pausedCount = pausedCount
         )
@@ -231,10 +235,11 @@ class DownloadsViewModel(
         return downloadFacade.getWatchProgress(key)?.positionMs ?: 0L
     }
 
-    private fun readAvailableStorageBytes(): Long {
+    private fun readStorageStats(): Pair<Long, Long> {
         return runCatching {
-            StatFs(Environment.getDataDirectory().path).availableBytes.coerceAtLeast(0L)
-        }.getOrDefault(0L)
+            val stat = StatFs(Environment.getDataDirectory().path)
+            stat.availableBytes.coerceAtLeast(0L) to stat.totalBytes.coerceAtLeast(0L)
+        }.getOrDefault(0L to 0L)
     }
 
     companion object {

@@ -210,21 +210,51 @@ data class FilmDetails(
     val defaultThumbnailsUrl: String? = null
 )
 
+enum class ThemeMode(
+    val key: String,
+    val label: String
+) {
+    DARK("dark", "Тёмная"),
+    LIGHT("light", "Светлая"),
+    AMOLED("amoled", "AMOLED"),
+    SYSTEM("system", "Системная");
+
+    companion object {
+        fun fromKey(key: String): ThemeMode =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: DARK
+    }
+}
+
+enum class CatalogLayoutMode(
+    val key: String,
+    val label: String
+) {
+    GRID_3("grid_3", "Сетка 3"),
+    GRID_2("grid_2", "Крупная 2"),
+    LIST("list", "Список");
+
+    companion object {
+        fun fromKey(key: String): CatalogLayoutMode =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: GRID_3
+    }
+}
+
 enum class AccentColorPreset(
     val key: String,
     val label: String,
     val colorHex: Long
 ) {
-    RED("red", "Красный", 0xFFE53935),
-    GOLD("gold", "Золотой", 0xFFF5B400),
+    REZKA("rezka", "HDRezka", 0xFF2CB5E8),
+    RED("red", "Кино", 0xFFE53935),
+    GOLD("gold", "Золото", 0xFFF5B400),
     BLUE("blue", "Синий", 0xFF3B82F6),
-    PURPLE("purple", "Фиолетовый", 0xFF8B5CF6),
+    PURPLE("purple", "Фиолет", 0xFF8B5CF6),
     EMERALD("emerald", "Изумруд", 0xFF10B981),
-    DYNAMIC("dynamic", "Material You", 0xFFE53935);
+    DYNAMIC("dynamic", "Material You", 0xFF2CB5E8);
 
     companion object {
         fun fromKey(key: String): AccentColorPreset =
-            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: RED
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: REZKA
     }
 }
 

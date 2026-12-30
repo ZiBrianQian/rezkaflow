@@ -1,6 +1,9 @@
 package com.rezkamodern.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -9,6 +12,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,23 +68,29 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +99,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rezkamodern.ui.theme.RezkaColors
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -97,10 +109,18 @@ fun formatTimeMs(ms: Long): String {
     val minutes = (totalSeconds % 3_600L) / 60L
     val seconds = totalSeconds % 60L
     return if (hours > 0L) {
-        "%d:%02d:%02d".format(hours, minutes, seconds)
+        String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds)
     } else {
-        "%02d:%02d".format(minutes, seconds)
+        String.format(Locale.US, "%02d:%02d", minutes, seconds)
     }
+}
+
+fun formatRemainingTimeMs(positionMs: Long, durationMs: Long): String {
+    if (durationMs <= 0L) return "00:00"
+    val clampedPos = positionMs.coerceIn(0L, durationMs)
+    val remainingMs = (durationMs - clampedPos).coerceAtLeast(0L)
+    if (remainingMs / 1_000L <= 0L) return "00:00"
+    return "-${formatTimeMs(remainingMs)}"
 }
 
 fun seekIconForStep(stepSeconds: Int, forward: Boolean): ImageVector? {
@@ -151,11 +171,14 @@ fun PlayerControlsOverlay(
 ) {
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
+    var showRemainingTime by remember { mutableStateOf(false) }
 
     val accent = RezkaColors.AccentRed
+    val surfaceColor = RezkaColors.Surface
     val textPrimary = RezkaColors.TextPrimary
     val textSecondary = RezkaColors.TextSecondary
     val borderDark = RezkaColors.Border
+    val successColor = RezkaColors.Success
     val seekStepSec = uiState.seekStepSeconds.coerceIn(5, 30)
 
     AnimatedVisibility(
@@ -293,7 +316,7 @@ fun PlayerControlsOverlay(
                         Icon(
                             imageVector = Icons.Rounded.OfflinePin,
                             contentDescription = null,
-                            tint = RezkaColors.Success,
+                            tint = successColor,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
@@ -467,7 +490,7 @@ fun PlayerControlsOverlay(
                                     modifier = Modifier
                                         .width(cardWidth)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(RezkaColors.Surface.copy(alpha = 0.94f))
+                                        .background(surfaceColor.copy(alpha = 0.94f))
                                         .border(1.dp, borderDark, RoundedCornerShape(8.dp))
                                         .padding(horizontal = 8.dp, vertical = 5.dp),
                                     contentAlignment = Alignment.Center
@@ -512,71 +535,62 @@ fun PlayerControlsOverlay(
                         text = formatTimeMs(displayPositionMs),
                         color = textPrimary,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
                     Text(
-                        text = formatTimeMs(duration),
-                        color = textSecondary,
+                        text = if (showRemainingTime && duration > 0L) {
+                            formatRemainingTimeMs(displayPositionMs, duration)
+                        } else {
+                            formatTimeMs(duration)
+                        },
+                        color = if (showRemainingTime) textPrimary else textSecondary,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                // Buffered track + Material 3 Slider overlay
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(34.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    // Track background + buffered progress bar
-                    Box(
+                        fontWeight = FontWeight.Medium,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 8.dp)
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White.copy(alpha = 0.22f))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(bufferedFraction)
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color.White.copy(alpha = 0.45f))
-                        )
-                    }
-
-                    Slider(
-                        value = displayFraction,
-                        onValueChange = { value ->
-                            onInteraction()
-                            if (!isScrubbing) {
-                                isScrubbing = true
-                                onScrubStart()
-                                onScrubbingChange(true)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = duration > 0L) {
+                                onInteraction()
+                                showRemainingTime = !showRemainingTime
                             }
-                            scrubFraction = value
-                        },
-                        onValueChangeFinished = {
-                            if (duration > 0L) {
-                                onSeekTo((scrubFraction * duration).toLong())
-                            }
-                            isScrubbing = false
-                            onScrubbingChange(false)
-                        },
-                        enabled = duration > 0L,
-                        colors = SliderDefaults.colors(
-                            thumbColor = accent,
-                            activeTrackColor = accent,
-                            inactiveTrackColor = Color.Transparent,
-                            disabledThumbColor = Color.White.copy(alpha = 0.4f),
-                            disabledActiveTrackColor = Color.Transparent,
-                            disabledInactiveTrackColor = Color.Transparent
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                 }
+
+                // Custom cinema scrub bar with glowing accent fill, buffered track, and expanding thumb
+                CinemaSeekBar(
+                    fraction = displayFraction,
+                    bufferedFraction = bufferedFraction,
+                    isScrubbing = isScrubbing,
+                    enabled = duration > 0L,
+                    accentColor = accent,
+                    onScrubStart = { fraction ->
+                        onInteraction()
+                        if (!isScrubbing) {
+                            isScrubbing = true
+                            onScrubStart()
+                            onScrubbingChange(true)
+                        }
+                        scrubFraction = fraction
+                    },
+                    onScrubChange = { fraction ->
+                        onInteraction()
+                        scrubFraction = fraction
+                    },
+                    onScrubFinish = { fraction ->
+                        if (duration > 0L) {
+                            onSeekTo((fraction * duration).toLong())
+                        }
+                        isScrubbing = false
+                        onScrubbingChange(false)
+                    },
+                    onScrubCancel = {
+                        isScrubbing = false
+                        onScrubbingChange(false)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -692,6 +706,160 @@ fun PlayerControlsOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CinemaSeekBar(
+    fraction: Float,
+    bufferedFraction: Float,
+    isScrubbing: Boolean,
+    enabled: Boolean,
+    accentColor: Color,
+    onScrubStart: (Float) -> Unit,
+    onScrubChange: (Float) -> Unit,
+    onScrubFinish: (Float) -> Unit,
+    onScrubCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptic = LocalHapticFeedback.current
+    val currentOnScrubStart by rememberUpdatedState(onScrubStart)
+    val currentOnScrubChange by rememberUpdatedState(onScrubChange)
+    val currentOnScrubFinish by rememberUpdatedState(onScrubFinish)
+    val currentOnScrubCancel by rememberUpdatedState(onScrubCancel)
+    val currentHaptic by rememberUpdatedState(haptic)
+
+    val trackHeight by animateDpAsState(
+        targetValue = if (isScrubbing) 7.dp else 4.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "seekTrackHeight"
+    )
+    val thumbDiameter by animateDpAsState(
+        targetValue = if (isScrubbing) 18.dp else 12.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "seekThumbDiameter"
+    )
+    val clampedFraction = fraction.coerceIn(0f, 1f)
+    val clampedBuffered = bufferedFraction.coerceIn(0f, 1f)
+
+    val thumbPadding = 10.dp
+
+    Canvas(
+        modifier = modifier
+            .height(36.dp)
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                val padPx = thumbPadding.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+
+                    val usableWidth = (size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                    fun xToFraction(x: Float): Float = ((x - padPx) / usableWidth).coerceIn(0f, 1f)
+
+                    var lastFraction = xToFraction(down.position.x)
+                    currentHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    currentOnScrubStart(lastFraction)
+
+                    var finishedNormally = false
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val active = event.changes.firstOrNull { it.id == down.id }
+                            if (active == null || !active.pressed) {
+                                active?.consume()
+                                finishedNormally = active != null
+                                break
+                            }
+                            active.consume()
+                            val nextFraction = xToFraction(active.position.x)
+                            if (nextFraction != lastFraction) {
+                                lastFraction = nextFraction
+                                currentOnScrubChange(nextFraction)
+                            }
+                        }
+                    } finally {
+                        if (finishedNormally) {
+                            currentOnScrubFinish(lastFraction)
+                        } else {
+                            currentOnScrubCancel()
+                        }
+                    }
+                }
+            }
+    ) {
+        val padPx = thumbPadding.toPx()
+        val startX = padPx
+        val endX = (size.width - padPx).coerceAtLeast(startX + 1f)
+        val usableWidth = endX - startX
+        val centerY = size.height / 2f
+        val trackPx = trackHeight.toPx()
+        val thumbRadius = thumbDiameter.toPx() / 2f
+
+        // Inactive base track
+        drawLine(
+            color = Color.White.copy(alpha = 0.20f),
+            start = Offset(startX, centerY),
+            end = Offset(endX, centerY),
+            strokeWidth = trackPx,
+            cap = StrokeCap.Round
+        )
+
+        // Buffered progress track
+        if (clampedBuffered > 0f) {
+            drawLine(
+                color = Color.White.copy(alpha = 0.44f),
+                start = Offset(startX, centerY),
+                end = Offset(startX + usableWidth * clampedBuffered, centerY),
+                strokeWidth = trackPx,
+                cap = StrokeCap.Round
+            )
+        }
+
+        val activeEndX = startX + usableWidth * clampedFraction
+
+        // Glowing halo + crisp accent progress fill
+        if (clampedFraction > 0f) {
+            drawLine(
+                color = accentColor.copy(alpha = if (isScrubbing) 0.42f else 0.26f),
+                start = Offset(startX, centerY),
+                end = Offset(activeEndX, centerY),
+                strokeWidth = trackPx + (if (isScrubbing) 7.dp.toPx() else 4.dp.toPx()),
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = if (enabled) accentColor else Color.White.copy(alpha = 0.45f),
+                start = Offset(startX, centerY),
+                end = Offset(activeEndX, centerY),
+                strokeWidth = trackPx,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Thumb halo ring when scrubbing
+        val thumbColor = if (enabled) accentColor else Color.White.copy(alpha = 0.45f)
+        if (enabled && isScrubbing) {
+            drawCircle(
+                color = accentColor.copy(alpha = 0.28f),
+                radius = thumbRadius + 6.dp.toPx(),
+                center = Offset(activeEndX, centerY)
+            )
+        }
+        drawCircle(
+            color = thumbColor,
+            radius = thumbRadius,
+            center = Offset(activeEndX, centerY)
+        )
+        if (enabled) {
+            drawCircle(
+                color = Color.White.copy(alpha = if (isScrubbing) 0.9f else 0.65f),
+                radius = (thumbRadius * 0.36f).coerceAtLeast(1.5.dp.toPx()),
+                center = Offset(activeEndX, centerY)
+            )
         }
     }
 }
@@ -886,7 +1054,7 @@ fun NextEpisodeCountdownCard(
                 onClick = onPlayNow,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = RezkaColors.AccentRed,
-                    contentColor = RezkaColors.TextPrimary
+                    contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
@@ -992,7 +1160,7 @@ fun PlayerErrorOverlay(
                     onClick = onRetry,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = RezkaColors.AccentRed,
-                        contentColor = RezkaColors.TextPrimary
+                        contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),

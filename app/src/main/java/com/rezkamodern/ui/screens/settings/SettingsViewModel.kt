@@ -10,7 +10,9 @@ import com.rezkamodern.data.prefs.UserSettings
 import com.rezkamodern.data.repository.RezkaRepository
 import com.rezkamodern.data.update.AppUpdater
 import com.rezkamodern.domain.model.AppUpdateInfo
+import com.rezkamodern.domain.model.CatalogLayoutMode
 import com.rezkamodern.domain.model.MirrorPingResult
+import com.rezkamodern.domain.model.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -136,6 +138,14 @@ class SettingsViewModel(
 
     fun setAmoledBlack(enabled: Boolean) {
         viewModelScope.launch { appSettings.setAmoledBlack(enabled) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { appSettings.setThemeMode(mode.key) }
+    }
+
+    fun setCatalogLayout(layout: CatalogLayoutMode) {
+        viewModelScope.launch { appSettings.setCatalogLayout(layout.key) }
     }
 
     fun setAccentColorKey(key: String) {

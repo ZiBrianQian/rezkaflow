@@ -1,6 +1,10 @@
 package com.rezkamodern.ui.screens.home
 
-import androidx.compose.animation.core.animateDpAsState
+import android.content.Context
+import android.content.Intent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -9,6 +13,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,9 +21,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -37,12 +46,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewAgenda
+import androidx.compose.material.icons.rounded.ViewModule
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -57,6 +71,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -77,6 +92,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -88,30 +104,41 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
 import com.rezkamodern.di.AppContainer
+import com.rezkamodern.domain.model.CatalogLayoutMode
 import com.rezkamodern.domain.model.CatalogSort
 import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.FilmType
 import com.rezkamodern.domain.model.OfflineEpisodeRef
+import com.rezkamodern.domain.model.ThemeMode
 import com.rezkamodern.domain.model.WatchProgressInfo
 import com.rezkamodern.player.PlayerActivity
 import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
+import com.rezkamodern.ui.components.FilmListRowCard
+import com.rezkamodern.ui.components.QuickPreviewSheet
 import com.rezkamodern.ui.components.RatingBadge
 import com.rezkamodern.ui.components.ShimmerFilmGrid
+import com.rezkamodern.ui.components.ShimmerFilmList
+import com.rezkamodern.ui.components.ShimmerHeroBanner
+import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.adaptiveGridColumns
 import com.rezkamodern.ui.navigation.formatDurationMs
 import com.rezkamodern.ui.navigation.singleViewModelFactory
+import com.rezkamodern.ui.theme.RezkaColors
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlin.math.absoluteValue
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -133,14 +160,29 @@ fun HomeScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val watchHistory by viewModel.watchHistory.collectAsStateWithLifecycle()
     val completedDownloads by viewModel.completedDownloads.collectAsStateWithLifecycle()
+    val localBookmarkUrls by viewModel.localBookmarkUrls.collectAsStateWithLifecycle()
+    val catalogLayout by viewModel.catalogLayout.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+
     val context = LocalContext.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
-    val columns = adaptiveGridColumns(screenWidthDp)
+    val columns = when (catalogLayout) {
+        CatalogLayoutMode.GRID_3 -> adaptiveGridColumns(screenWidthDp)
+        CatalogLayoutMode.GRID_2 -> when {
+            screenWidthDp >= 840 -> 4
+            screenWidthDp >= 600 -> 3
+            else -> 2
+        }
+        CatalogLayoutMode.LIST -> 1
+    }
     val heroHeight = if (screenWidthDp >= 600) 276.dp else 224.dp
+    val navDockBottomPadding = LocalNavDockBottomPadding.current
+    val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showCategorySheet by rememberSaveable { mutableStateOf(false) }
+    var previewFilm by remember { mutableStateOf<FilmItem?>(null) }
 
     val heroFilms = remember(uiState.films) {
         uiState.films.filter { it.posterUrl.isNotBlank() }.take(5)
@@ -168,7 +210,8 @@ fun HomeScreen(
             val layoutInfo = gridState.layoutInfo
             val totalItems = layoutInfo.totalItemsCount
             val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (totalItems > 0 && lastVisible >= totalItems - (columns * 2)) totalItems else null
+            val threshold = (columns * 2).coerceAtLeast(3)
+            if (totalItems > 0 && lastVisible >= totalItems - threshold) totalItems else null
         }
             .filterNotNull()
             .distinctUntilChanged()
@@ -222,7 +265,7 @@ fun HomeScreen(
             .background(RezkaUiPalette.Background)
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
-        // Brand top header
+        // Refined HDRezka-branded top header
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -230,42 +273,72 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = buildAnnotatedString {
-                    withStyle(
-                        SpanStyle(
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    ) {
-                        append("Rezka")
-                    }
-                    withStyle(
-                        SpanStyle(
-                            color = RezkaUiPalette.Accent,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    ) {
-                        append("Flow")
-                    }
-                },
-                fontSize = 24.sp,
-                letterSpacing = (-0.5).sp
-            )
-
-            IconButton(
-                onClick = onSettingsClick,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(RezkaUiPalette.Surface)
-                    .border(1.dp, RezkaUiPalette.Border, CircleShape)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Settings,
-                    contentDescription = "Настройки",
-                    tint = RezkaUiPalette.TextPrimary,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = RezkaUiPalette.TextPrimary,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        ) {
+                            append("Rezka")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                color = RezkaUiPalette.Accent,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        ) {
+                            append("Flow")
+                        }
+                    },
+                    fontSize = 24.sp,
+                    letterSpacing = (-0.5).sp
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(RezkaUiPalette.Accent)
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val isExplicitLight = themeMode == ThemeMode.LIGHT
+                HeaderActionButton(
+                    onClick = viewModel::quickToggleLightDark,
+                    icon = if (isExplicitLight) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                    contentDescription = if (isExplicitLight) "Тёмная тема" else "Светлая тема"
+                )
+
+                val layoutIcon = when (catalogLayout) {
+                    CatalogLayoutMode.GRID_3 -> Icons.Rounded.ViewModule
+                    CatalogLayoutMode.GRID_2 -> Icons.Rounded.GridView
+                    CatalogLayoutMode.LIST -> Icons.Rounded.ViewAgenda
+                }
+                val layoutDesc = when (catalogLayout) {
+                    CatalogLayoutMode.GRID_3 -> "Вид каталога: сетка 3"
+                    CatalogLayoutMode.GRID_2 -> "Вид каталога: крупная сетка"
+                    CatalogLayoutMode.LIST -> "Вид каталога: список"
+                }
+                HeaderActionButton(
+                    onClick = viewModel::cycleCatalogLayout,
+                    icon = layoutIcon,
+                    contentDescription = layoutDesc
+                )
+
+                HeaderActionButton(
+                    onClick = onSettingsClick,
+                    icon = Icons.Rounded.Settings,
+                    contentDescription = "Настройки"
                 )
             }
         }
@@ -283,19 +356,32 @@ fun HomeScreen(
                     contentPadding = PaddingValues(
                         start = 12.dp,
                         end = 12.dp,
-                        bottom = 24.dp
+                        bottom = navDockBottomPadding + navBarBottomInset + 24.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(
+                        if (catalogLayout == CatalogLayoutMode.LIST) 10.dp else 12.dp
+                    )
                 ) {
-                    // Featured Hero Banner Carousel when no category filter is active
-                    if (uiState.selectedCategoryPath == null && heroFilms.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "featured_hero_carousel") {
-                            FeaturedHeroCarousel(
-                                films = heroFilms,
-                                height = heroHeight,
-                                onFilmClick = onFilmClick
-                            )
+                    // Featured Hero Banner Carousel (or matching shimmer while loading) when no category filter is active
+                    if (uiState.selectedCategoryPath == null) {
+                        if (uiState.isInitialLoading) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "shimmer_hero") {
+                                ShimmerHeroBanner(
+                                    height = heroHeight,
+                                    modifier = Modifier.padding(top = 4.dp, bottom = 18.dp)
+                                )
+                            }
+                        } else if (heroFilms.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "featured_hero_carousel") {
+                                FeaturedHeroCarousel(
+                                    films = heroFilms,
+                                    height = heroHeight,
+                                    quickStartingHeroUrl = uiState.quickStartingHeroUrl,
+                                    onWatchClick = viewModel::quickWatchFilm,
+                                    onDetailsClick = onFilmClick
+                                )
+                            }
                         }
                     }
 
@@ -362,9 +448,9 @@ fun HomeScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = RezkaUiPalette.Surface,
-                                        labelColor = RezkaUiPalette.TextSecondary,
+                                        labelColor = RezkaUiPalette.TextPrimary,
                                         selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = Color.White
+                                        selectedLabelColor = RezkaUiPalette.OnAccent
                                     ),
                                     border = BorderStroke(
                                         width = 1.dp,
@@ -391,6 +477,7 @@ fun HomeScreen(
                                         Text(
                                             text = "Жанры",
                                             style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Medium,
                                             color = RezkaUiPalette.TextPrimary
                                         )
                                     },
@@ -404,7 +491,8 @@ fun HomeScreen(
                                     },
                                     shape = RoundedCornerShape(10.dp),
                                     colors = AssistChipDefaults.assistChipColors(
-                                        containerColor = RezkaUiPalette.Elevated
+                                        containerColor = RezkaUiPalette.Elevated,
+                                        labelColor = RezkaUiPalette.TextPrimary
                                     ),
                                     border = BorderStroke(1.dp, RezkaUiPalette.Border)
                                 )
@@ -418,7 +506,8 @@ fun HomeScreen(
                                         label = {
                                             Text(
                                                 text = uiState.selectedCategoryLabel.orEmpty(),
-                                                style = MaterialTheme.typography.labelMedium
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
                                             )
                                         },
                                         trailingIcon = {
@@ -431,9 +520,10 @@ fun HomeScreen(
                                         shape = RoundedCornerShape(10.dp),
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = RezkaUiPalette.Accent,
-                                            selectedLabelColor = Color.White,
-                                            selectedTrailingIconColor = Color.White
-                                        )
+                                            selectedLabelColor = RezkaUiPalette.OnAccent,
+                                            selectedTrailingIconColor = RezkaUiPalette.OnAccent
+                                        ),
+                                        border = BorderStroke(1.dp, RezkaUiPalette.Accent)
                                     )
                                 }
                             }
@@ -447,7 +537,8 @@ fun HomeScreen(
                                     label = {
                                         Text(
                                             text = sort.displayName,
-                                            style = MaterialTheme.typography.labelMedium
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                                         )
                                     },
                                     shape = RoundedCornerShape(10.dp),
@@ -470,11 +561,18 @@ fun HomeScreen(
                     when {
                         uiState.isInitialLoading -> {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "shimmer_loading") {
-                                ShimmerFilmGrid(
-                                    columns = columns,
-                                    itemCount = columns * 4,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                if (catalogLayout == CatalogLayoutMode.LIST) {
+                                    ShimmerFilmList(
+                                        itemCount = 6,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    ShimmerFilmGrid(
+                                        columns = columns,
+                                        itemCount = columns * 4,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
                         }
 
@@ -535,10 +633,22 @@ fun HomeScreen(
                                 items = uiState.films,
                                 key = { it.url }
                             ) { film ->
-                                FilmCard(
-                                    film = film,
-                                    onClick = { onFilmClick(film.url) }
-                                )
+                                val isBookmarked = film.url in localBookmarkUrls
+                                if (catalogLayout == CatalogLayoutMode.LIST) {
+                                    FilmListRowCard(
+                                        film = film,
+                                        isBookmarked = isBookmarked,
+                                        onClick = { onFilmClick(film.url) },
+                                        onLongClick = { previewFilm = film }
+                                    )
+                                } else {
+                                    FilmCard(
+                                        film = film,
+                                        isBookmarked = isBookmarked,
+                                        onClick = { onFilmClick(film.url) },
+                                        onLongClick = { previewFilm = film }
+                                    )
+                                }
                             }
 
                             if (uiState.isLoadingMore) {
@@ -568,7 +678,8 @@ fun HomeScreen(
                 exit = fadeOut() + scaleOut(),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = navDockBottomPadding + 16.dp)
             ) {
                 SmallFloatingActionButton(
                     onClick = {
@@ -592,8 +703,22 @@ fun HomeScreen(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
-            )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = navDockBottomPadding + 12.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = RezkaUiPalette.Elevated,
+                    contentColor = RezkaUiPalette.TextPrimary,
+                    actionColor = RezkaUiPalette.Accent,
+                    modifier = Modifier.border(
+                        BorderStroke(1.dp, RezkaUiPalette.Border),
+                        RoundedCornerShape(12.dp)
+                    )
+                )
+            }
         }
     }
 
@@ -609,15 +734,93 @@ fun HomeScreen(
             onDismiss = { showCategorySheet = false }
         )
     }
+
+    previewFilm?.let { film ->
+        QuickPreviewSheet(
+            film = film,
+            isBookmarked = film.url in localBookmarkUrls,
+            onOpen = {
+                previewFilm = null
+                onFilmClick(film.url)
+            },
+            onToggleBookmark = {
+                viewModel.toggleLocalBookmark(film)
+            },
+            onShare = {
+                shareFilm(context, film)
+                previewFilm = null
+            },
+            onDismiss = { previewFilm = null }
+        )
+    }
+}
+
+@Composable
+private fun HeaderActionButton(
+    onClick: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, CircleShape)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = RezkaUiPalette.TextPrimary,
+            modifier = Modifier.size(19.dp)
+        )
+    }
 }
 
 @Composable
 private fun FeaturedHeroCarousel(
     films: List<FilmItem>,
     height: Dp,
-    onFilmClick: (String) -> Unit
+    quickStartingHeroUrl: String?,
+    onWatchClick: (FilmItem) -> Unit,
+    onDetailsClick: (String) -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { films.size })
+    val isDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    val progress = remember { Animatable(0f) }
+    val coroutineScope = rememberCoroutineScope()
+    val accent = RezkaUiPalette.Accent
+    val inactiveDotColor = if (RezkaUiPalette.IsLight) {
+        RezkaUiPalette.TextSecondary.copy(alpha = 0.32f)
+    } else {
+        RezkaUiPalette.Border
+    }
+
+    LaunchedEffect(
+        pagerState.settledPage,
+        isDragged,
+        films.size,
+        quickStartingHeroUrl
+    ) {
+        if (films.size <= 1) {
+            progress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        progress.snapTo(0f)
+        if (isDragged || quickStartingHeroUrl != null) {
+            return@LaunchedEffect
+        }
+        snapshotFlow { pagerState.isScrollInProgress }.first { !it }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 5_500, easing = LinearEasing)
+        )
+        if (!isDragged && !pagerState.isScrollInProgress && quickStartingHeroUrl == null) {
+            val nextPage = (pagerState.settledPage + 1) % films.size
+            pagerState.animateScrollToPage(nextPage)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -631,10 +834,23 @@ private fun FeaturedHeroCarousel(
             modifier = Modifier.fillMaxWidth()
         ) { page ->
             val film = films[page]
+            val signedPageOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
+            val pageOffset = signedPageOffset.absoluteValue.coerceIn(0f, 1f)
+            val cardScale = lerp(start = 0.94f, stop = 1f, fraction = 1f - pageOffset)
+            val cardAlpha = lerp(start = 0.72f, stop = 1f, fraction = 1f - pageOffset)
+
             FeaturedHeroSlide(
                 film = film,
                 height = height,
-                onClick = { onFilmClick(film.url) }
+                isStarting = quickStartingHeroUrl == film.url,
+                pageOffsetSigned = signedPageOffset.coerceIn(-1f, 1f),
+                onWatchClick = { onWatchClick(film) },
+                onDetailsClick = { onDetailsClick(film.url) },
+                modifier = Modifier.graphicsLayer {
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    alpha = cardAlpha
+                }
             )
         }
 
@@ -646,24 +862,30 @@ private fun FeaturedHeroCarousel(
             ) {
                 repeat(films.size) { index ->
                     val isSelected = pagerState.currentPage == index
-                    val dotWidth by animateDpAsState(
-                        targetValue = if (isSelected) 18.dp else 6.dp,
-                        label = "hero_dot_width"
-                    )
+                    val fillFraction = if (isSelected) progress.value.coerceIn(0f, 1f) else 0f
                     Box(
                         modifier = Modifier
                             .padding(horizontal = 3.dp)
                             .height(6.dp)
-                            .width(dotWidth)
+                            .width(if (isSelected) 28.dp else 6.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (isSelected) {
-                                    RezkaUiPalette.Accent
-                                } else {
-                                    RezkaUiPalette.Border
+                            .background(inactiveDotColor)
+                            .clickable {
+                                coroutineScope.launch {
+                                    pagerState.animateScrollToPage(index)
                                 }
+                            }
+                    ) {
+                        if (isSelected) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(fillFraction)
+                                    .clip(CircleShape)
+                                    .background(accent)
                             )
-                    )
+                        }
+                    }
                 }
             }
         }
@@ -674,7 +896,11 @@ private fun FeaturedHeroCarousel(
 private fun FeaturedHeroSlide(
     film: FilmItem,
     height: Dp,
-    onClick: () -> Unit
+    isStarting: Boolean,
+    pageOffsetSigned: Float,
+    onWatchClick: () -> Unit,
+    onDetailsClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val cardShape = RoundedCornerShape(16.dp)
     val metaLine = remember(film.year, film.country, film.genre) {
@@ -682,22 +908,30 @@ private fun FeaturedHeroSlide(
             .filter { it.isNotBlank() }
             .joinToString(" • ")
     }
+    val accent = RezkaUiPalette.Accent
+    val onAccent = RezkaUiPalette.OnAccent
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(height)
             .clip(cardShape)
             .background(RezkaUiPalette.Surface)
             .border(1.dp, RezkaUiPalette.Border, cardShape)
-            .clickable(onClick = onClick)
+            .clickable(onClick = onDetailsClick)
     ) {
         AsyncImage(
             model = film.posterUrl,
             contentDescription = film.title,
             contentScale = ContentScale.Crop,
             alignment = BiasAlignment(0f, -0.35f),
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = 1.06f
+                    scaleY = 1.06f
+                    translationX = -pageOffsetSigned * 28f
+                }
         )
 
         // Vertical gradient scrim for crisp foreground legibility
@@ -719,7 +953,7 @@ private fun FeaturedHeroSlide(
                 .fillMaxSize()
                 .background(
                     Brush.horizontalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.65f),
+                        0.0f to Color.Black.copy(alpha = 0.68f),
                         0.55f to Color.Black.copy(alpha = 0.28f),
                         1.0f to Color.Transparent
                     )
@@ -739,15 +973,14 @@ private fun FeaturedHeroSlide(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp))
+                        .background(RezkaColors.filmTypeBadgeColor(film.type))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = film.type.displayName,
-                        color = RezkaUiPalette.TextPrimary,
+                        color = Color.White,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             } else {
@@ -757,7 +990,8 @@ private fun FeaturedHeroSlide(
             if (film.ratingKp.isNotBlank()) {
                 RatingBadge(
                     label = "КП",
-                    rating = film.ratingKp
+                    rating = film.ratingKp,
+                    onPoster = true
                 )
             }
         }
@@ -772,7 +1006,7 @@ private fun FeaturedHeroSlide(
         ) {
             Text(
                 text = film.title,
-                color = RezkaUiPalette.TextPrimary,
+                color = Color.White,
                 fontSize = 19.sp,
                 lineHeight = 23.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -783,7 +1017,7 @@ private fun FeaturedHeroSlide(
             if (metaLine.isNotBlank()) {
                 Text(
                     text = metaLine,
-                    color = RezkaUiPalette.TextPrimary.copy(alpha = 0.8f),
+                    color = Color.White.copy(alpha = 0.84f),
                     fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -796,36 +1030,54 @@ private fun FeaturedHeroSlide(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
-                    onClick = onClick,
+                    onClick = onWatchClick,
+                    enabled = !isStarting,
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RezkaUiPalette.Accent,
-                        contentColor = Color.White
+                        containerColor = accent,
+                        contentColor = onAccent,
+                        disabledContainerColor = accent.copy(alpha = 0.85f),
+                        disabledContentColor = onAccent
                     ),
                     modifier = Modifier.height(36.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Смотреть",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White
-                    )
+                    if (isStarting) {
+                        CircularProgressIndicator(
+                            color = onAccent,
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Запуск...",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = onAccent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Смотреть",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = onAccent
+                        )
+                    }
                 }
 
                 OutlinedButton(
-                    onClick = onClick,
+                    onClick = onDetailsClick,
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.34f)),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = Color.Black.copy(alpha = 0.36f),
+                        containerColor = Color.Black.copy(alpha = 0.40f),
                         contentColor = Color.White
                     ),
                     modifier = Modifier.height(36.dp)
@@ -902,13 +1154,13 @@ private fun ContinueWatchingCard(
                 Icon(
                     imageVector = Icons.Rounded.DownloadDone,
                     contentDescription = "Скачано",
-                    tint = RezkaUiPalette.Success,
+                    tint = Color(0xFF2EBD6B),
                     modifier = Modifier.size(11.dp)
                 )
             }
             Text(
                 text = episodeBadge,
-                color = RezkaUiPalette.TextPrimary,
+                color = Color.White,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold
             )
@@ -949,7 +1201,7 @@ private fun ContinueWatchingCard(
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "Продолжить",
-                    tint = Color.White,
+                    tint = RezkaUiPalette.OnAccent,
                     modifier = Modifier.size(16.dp)
                 )
             }
@@ -962,7 +1214,7 @@ private fun ContinueWatchingCard(
         ) {
             Text(
                 text = progress.filmTitle,
-                color = RezkaUiPalette.TextPrimary,
+                color = Color.White,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -972,7 +1224,7 @@ private fun ContinueWatchingCard(
             if (progress.voiceName.isNotBlank()) {
                 Text(
                     text = progress.voiceName,
-                    color = RezkaUiPalette.TextSecondary,
+                    color = Color.White.copy(alpha = 0.82f),
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1003,6 +1255,22 @@ private fun ContinueWatchingCard(
                 )
             }
         }
+    }
+}
+
+private fun shareFilm(context: Context, film: FilmItem) {
+    val shareText = if (film.url.isNotBlank()) {
+        "${film.title}\n${film.url}"
+    } else {
+        film.title
+    }
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, film.title)
+        putExtra(Intent.EXTRA_TEXT, shareText)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, "Поделиться"))
     }
 }
 

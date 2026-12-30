@@ -26,6 +26,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.rezkamodern.RezkaApp
 import com.rezkamodern.data.prefs.UserSettings
+import com.rezkamodern.domain.model.ThemeMode
 import com.rezkamodern.ui.theme.RezkaFlowTheme
 
 class PlayerActivity : ComponentActivity() {
@@ -85,8 +86,13 @@ class PlayerActivity : ComponentActivity() {
             }
 
             RezkaFlowTheme(
-                amoledBlack = settings.amoledBlack,
-                accentColorKey = settings.accentColorKey
+                themeMode = if (settings.themeMode == ThemeMode.AMOLED.key) {
+                    ThemeMode.AMOLED.key
+                } else {
+                    ThemeMode.DARK.key
+                },
+                accentColorKey = settings.accentColorKey,
+                forceDark = true
             ) {
                 PlayerScreen(
                     viewModel = viewModel,

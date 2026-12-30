@@ -1,10 +1,13 @@
 package com.rezkamodern.ui.screens.browse
 
+import android.content.Context
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -30,6 +34,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -38,12 +45,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,22 +61,30 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.rezkamodern.di.AppContainer
+import com.rezkamodern.data.download.DownloadManagerFacade
 import com.rezkamodern.data.repository.RezkaRepository
+import com.rezkamodern.di.AppContainer
 import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
+import com.rezkamodern.ui.components.QuickPreviewSheet
 import com.rezkamodern.ui.components.ShimmerFilmGrid
+import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.adaptiveGridColumns
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -82,11 +100,18 @@ private data class BrowseUiState(
 
 private class BrowseListViewModel(
     private val browseUrl: String,
-    private val repository: RezkaRepository
+    private val repository: RezkaRepository,
+    private val downloadFacade: DownloadManagerFacade
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BrowseUiState())
     val uiState: StateFlow<BrowseUiState> = _uiState.asStateFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    val localBookmarkUrls: StateFlow<Set<String>> = downloadFacade.localBookmarkUrlsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
     private var loadJob: Job? = null
 
@@ -100,6 +125,15 @@ private class BrowseListViewModel(
 
     fun retry() {
         loadPage(reset = true, isRefresh = false)
+    }
+
+    fun toggleLocalBookmark(film: FilmItem) {
+        viewModelScope.launch {
+            val added = downloadFacade.toggleLocalBookmark(film)
+            _messages.emit(
+                if (added) "Добавлено в избранное" else "Удалено из избранного"
+            )
+        }
     }
 
     fun loadMore() {
@@ -197,18 +231,30 @@ fun BrowseListScreen(
         factory = singleViewModelFactory {
             BrowseListViewModel(
                 browseUrl = browseUrl,
-                repository = container.repository
+                repository = container.repository,
+                downloadFacade = container.downloadFacade
             )
         }
     )
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val localBookmarkUrls by viewModel.localBookmarkUrls.collectAsStateWithLifecycle()
     val columns = adaptiveGridColumns(LocalConfiguration.current.screenWidthDp)
+    val navDockBottomPadding = LocalNavDockBottomPadding.current
+    val context = LocalContext.current
     val gridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    var previewFilm by remember { mutableStateOf<FilmItem?>(null) }
 
     val showScrollToTop by remember {
         derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
+    }
+
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
     }
 
     LaunchedEffect(gridState, columns) {
@@ -227,6 +273,7 @@ fun BrowseListScreen(
 
     Scaffold(
         containerColor = RezkaUiPalette.Background,
+        contentColor = RezkaUiPalette.TextPrimary,
         topBar = {
             Column {
                 TopAppBar(
@@ -274,7 +321,7 @@ fun BrowseListScreen(
                         start = 12.dp,
                         end = 12.dp,
                         top = 12.dp,
-                        bottom = 24.dp
+                        bottom = navDockBottomPadding + 24.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -321,7 +368,9 @@ fun BrowseListScreen(
                             ) { film ->
                                 FilmCard(
                                     film = film,
-                                    onClick = { onFilmClick(film.url) }
+                                    isBookmarked = film.url in localBookmarkUrls,
+                                    onClick = { onFilmClick(film.url) },
+                                    onLongClick = { previewFilm = film }
                                 )
                             }
 
@@ -352,7 +401,7 @@ fun BrowseListScreen(
                 exit = fadeOut() + scaleOut(),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp)
+                    .padding(end = 16.dp, bottom = navDockBottomPadding + 16.dp)
             ) {
                 SmallFloatingActionButton(
                     onClick = {
@@ -371,6 +420,61 @@ fun BrowseListScreen(
                     )
                 }
             }
+
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = navDockBottomPadding + 12.dp)
+            ) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    shape = RoundedCornerShape(12.dp),
+                    containerColor = RezkaUiPalette.Elevated,
+                    contentColor = RezkaUiPalette.TextPrimary,
+                    actionColor = RezkaUiPalette.Accent,
+                    modifier = Modifier.border(
+                        BorderStroke(1.dp, RezkaUiPalette.Border),
+                        RoundedCornerShape(12.dp)
+                    )
+                )
+            }
         }
+    }
+
+    previewFilm?.let { film ->
+        QuickPreviewSheet(
+            film = film,
+            isBookmarked = film.url in localBookmarkUrls,
+            onOpen = {
+                previewFilm = null
+                onFilmClick(film.url)
+            },
+            onToggleBookmark = {
+                viewModel.toggleLocalBookmark(film)
+            },
+            onShare = {
+                shareBrowseFilm(context, film)
+                previewFilm = null
+            },
+            onDismiss = { previewFilm = null }
+        )
+    }
+}
+
+private fun shareBrowseFilm(context: Context, film: FilmItem) {
+    val shareText = if (film.url.isNotBlank()) {
+        "${film.title}\n${film.url}"
+    } else {
+        film.title
+    }
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, film.title)
+        putExtra(Intent.EXTRA_TEXT, shareText)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(sendIntent, "Поделиться"))
     }
 }

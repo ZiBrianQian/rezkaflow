@@ -33,8 +33,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
@@ -42,11 +44,12 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Login
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.ViewModule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +73,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -95,6 +99,8 @@ import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.di.AppContainer
 import com.rezkamodern.domain.model.AccentColorPreset
 import com.rezkamodern.domain.model.AppUpdateInfo
+import com.rezkamodern.domain.model.CatalogLayoutMode
+import com.rezkamodern.domain.model.ThemeMode
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import kotlinx.coroutines.launch
@@ -183,12 +189,15 @@ fun SettingsScreen(
         0.95f to "95%"
     )
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val isLightTheme = RezkaUiPalette.IsLight
     val accentPresets = remember(supportsDynamicColor) {
         AccentColorPreset.entries.filter {
             supportsDynamicColor || it != AccentColorPreset.DYNAMIC
         }
     }
-    val onAccentColor = MaterialTheme.colorScheme.onPrimary
+    val onAccentColor = RezkaUiPalette.OnAccent
+    val selectedThemeMode = ThemeMode.fromKey(state.settings.themeMode)
+    val selectedCatalogLayout = CatalogLayoutMode.fromKey(state.settings.catalogLayout)
 
     Scaffold(
         containerColor = RezkaUiPalette.Background,
@@ -304,7 +313,7 @@ fun SettingsScreen(
                                     )
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Login,
+                                        imageVector = Icons.AutoMirrored.Rounded.Login,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -319,12 +328,35 @@ fun SettingsScreen(
                 // THEME / APPEARANCE SECTION
                 item(key = "section_theme") {
                     SettingsCard(title = "Оформление") {
-                        SettingsSwitchRow(
-                            title = "AMOLED Pure Black",
-                            subtitle = "Чистый чёрный #000000 для OLED-экранов",
-                            checked = state.settings.amoledBlack,
-                            onCheckedChange = viewModel::setAmoledBlack
+                        Text(
+                            text = "Тема интерфейса",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RezkaUiPalette.TextPrimary,
+                            fontWeight = FontWeight.Medium
                         )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            val modeRows = remember { ThemeMode.entries.chunked(2) }
+                            modeRows.forEach { rowModes ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowModes.forEach { mode ->
+                                        ThemeModePreviewCard(
+                                            mode = mode,
+                                            selected = selectedThemeMode == mode,
+                                            accentColor = RezkaUiPalette.Accent,
+                                            onClick = { viewModel.setThemeMode(mode) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    if (rowModes.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
 
                         HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
 
@@ -342,24 +374,30 @@ fun SettingsScreen(
                             val activeKey = if (!supportsDynamicColor &&
                                 state.settings.accentColorKey.equals(AccentColorPreset.DYNAMIC.key, ignoreCase = true)
                             ) {
-                                AccentColorPreset.RED.key
+                                AccentColorPreset.REZKA.key
                             } else {
                                 state.settings.accentColorKey
                             }
 
                             accentPresets.forEach { preset ->
                                 val isSelected = activeKey.equals(preset.key, ignoreCase = true)
-                                val swatchColor = remember(preset, context) {
-                                    if (preset == AccentColorPreset.DYNAMIC &&
-                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                                    ) {
-                                        dynamicDarkColorScheme(context).primary
-                                    } else {
-                                        Color(preset.colorHex)
+                                val swatchColor = remember(preset, isLightTheme, context) {
+                                    when {
+                                        preset == AccentColorPreset.DYNAMIC &&
+                                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                                            if (isLightTheme) {
+                                                dynamicLightColorScheme(context).primary
+                                            } else {
+                                                dynamicDarkColorScheme(context).primary
+                                            }
+                                        }
+                                        isLightTheme && preset == AccentColorPreset.REZKA -> Color(0xFF0082B3)
+                                        isLightTheme && preset == AccentColorPreset.GOLD -> Color(0xFFC27803)
+                                        else -> Color(preset.colorHex)
                                     }
                                 }
-                                val checkTint = if (swatchColor.luminance() > 0.48f) {
-                                    Color(0xFF121212)
+                                val checkTint = if (swatchColor.luminance() > 0.45f) {
+                                    Color(0xFF0B1220)
                                 } else {
                                     Color.White
                                 }
@@ -403,6 +441,60 @@ fun SettingsScreen(
                                         maxLines = 1
                                     )
                                 }
+                            }
+                        }
+
+                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+                        Text(
+                            text = "Вид каталога на Главной",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RezkaUiPalette.TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            CatalogLayoutMode.entries.forEach { layoutMode ->
+                                val selected = selectedCatalogLayout == layoutMode
+                                val layoutIcon = when (layoutMode) {
+                                    CatalogLayoutMode.GRID_3 -> Icons.Rounded.ViewModule
+                                    CatalogLayoutMode.GRID_2 -> Icons.Rounded.GridView
+                                    CatalogLayoutMode.LIST -> Icons.AutoMirrored.Rounded.ViewList
+                                }
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setCatalogLayout(layoutMode) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = layoutIcon,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = layoutMode.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = RezkaUiPalette.Background,
+                                        labelColor = RezkaUiPalette.TextSecondary,
+                                        iconColor = RezkaUiPalette.TextSecondary,
+                                        selectedContainerColor = RezkaUiPalette.Accent,
+                                        selectedLabelColor = onAccentColor,
+                                        selectedLeadingIconColor = onAccentColor
+                                    ),
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                                    )
+                                )
                             }
                         }
                     }
@@ -504,7 +596,7 @@ fun SettingsScreen(
                                             color = if (pingResult.reachable) {
                                                 RezkaUiPalette.Success
                                             } else {
-                                                Color(0xFFFF6B6B)
+                                                RezkaUiPalette.Error
                                             }
                                         )
                                     }
@@ -567,7 +659,10 @@ fun SettingsScreen(
                                     focusedBorderColor = RezkaUiPalette.Accent,
                                     unfocusedBorderColor = RezkaUiPalette.Border,
                                     focusedTextColor = RezkaUiPalette.TextPrimary,
-                                    unfocusedTextColor = RezkaUiPalette.TextPrimary
+                                    unfocusedTextColor = RezkaUiPalette.TextPrimary,
+                                    focusedLabelColor = RezkaUiPalette.Accent,
+                                    unfocusedLabelColor = RezkaUiPalette.TextSecondary,
+                                    cursorColor = RezkaUiPalette.Accent
                                 )
                             )
                             Button(
@@ -803,7 +898,10 @@ fun SettingsScreen(
                                 focusedBorderColor = RezkaUiPalette.Accent,
                                 unfocusedBorderColor = RezkaUiPalette.Border,
                                 focusedTextColor = RezkaUiPalette.TextPrimary,
-                                unfocusedTextColor = RezkaUiPalette.TextPrimary
+                                unfocusedTextColor = RezkaUiPalette.TextPrimary,
+                                focusedLabelColor = RezkaUiPalette.Accent,
+                                unfocusedLabelColor = RezkaUiPalette.TextSecondary,
+                                cursorColor = RezkaUiPalette.Accent
                             )
                         )
                         Row(
@@ -903,7 +1001,7 @@ fun SettingsScreen(
                         if (!state.updateError.isNullOrBlank()) {
                             Text(
                                 text = state.updateError.orEmpty(),
-                                color = Color(0xFFFF6B6B),
+                                color = RezkaUiPalette.Error,
                                 fontSize = 12.sp
                             )
                         }
@@ -1219,12 +1317,260 @@ private fun SettingsSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                checkedThumbColor = RezkaUiPalette.OnAccent,
                 checkedTrackColor = RezkaUiPalette.Accent,
                 uncheckedThumbColor = RezkaUiPalette.TextSecondary,
                 uncheckedTrackColor = RezkaUiPalette.Elevated,
                 uncheckedBorderColor = RezkaUiPalette.Border
             )
+        )
+    }
+}
+
+@Composable
+private fun ThemeModePreviewCard(
+    mode: ThemeMode,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = RoundedCornerShape(12.dp)
+    val borderColor = if (selected) accentColor else RezkaUiPalette.Border
+    val containerColor = if (selected) {
+        accentColor.copy(alpha = if (RezkaUiPalette.IsLight) 0.08f else 0.14f)
+    } else {
+        RezkaUiPalette.Background
+    }
+
+    Column(
+        modifier = modifier
+            .clip(cardShape)
+            .background(containerColor)
+            .border(
+                width = if (selected) 2.dp else 1.dp,
+                color = borderColor,
+                shape = cardShape
+            )
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ThemeMockupWindow(
+            mode = mode,
+            accentColor = accentColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = mode.label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) RezkaUiPalette.TextPrimary else RezkaUiPalette.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = "Выбрано",
+                        tint = RezkaUiPalette.OnAccent,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeMockupWindow(
+    mode: ThemeMode,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val windowShape = RoundedCornerShape(8.dp)
+
+    if (mode == ThemeMode.SYSTEM) {
+        Row(
+            modifier = modifier
+                .clip(windowShape)
+                .border(0.75.dp, RezkaUiPalette.Border, windowShape)
+        ) {
+            ThemeMockupHalf(
+                background = Color(0xFF0D1117),
+                card = Color(0xFF161B24),
+                line = Color(0xFF2A3342),
+                accent = accentColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+            )
+            ThemeMockupHalf(
+                background = Color(0xFFF4F6FA),
+                card = Color(0xFFFFFFFF),
+                line = Color(0xFFDCE3EE),
+                accent = accentColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+            )
+        }
+    } else {
+        val (bg, surface, line, dock) = when (mode) {
+            ThemeMode.LIGHT -> listOf(
+                Color(0xFFF4F6FA),
+                Color(0xFFFFFFFF),
+                Color(0xFFDCE3EE),
+                Color(0xFFE7EDF5)
+            )
+            ThemeMode.AMOLED -> listOf(
+                Color(0xFF000000),
+                Color(0xFF0B0E14),
+                Color(0xFF202736),
+                Color(0xFF121620)
+            )
+            else -> listOf(
+                Color(0xFF0D1117),
+                Color(0xFF161B24),
+                Color(0xFF2A3342),
+                Color(0xFF1F2633)
+            )
+        }
+
+        Column(
+            modifier = modifier
+                .clip(windowShape)
+                .background(bg)
+                .border(0.75.dp, line, windowShape)
+                .padding(6.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Mini top bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(26.dp)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(accentColor)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(line)
+                )
+            }
+
+            // Mini poster cards row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                repeat(3) { idx ->
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(surface)
+                            .border(0.5.dp, line, RoundedCornerShape(4.dp))
+                    ) {
+                        if (idx == 0) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(3.dp)
+                                    .width(10.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(accentColor)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Mini floating dock pill
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.72f)
+                    .height(6.dp)
+                    .align(Alignment.CenterHorizontally)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(dock)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.28f)
+                        .fillMaxSize()
+                        .padding(1.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(accentColor)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeMockupHalf(
+    background: Color,
+    card: Color,
+    line: Color,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(background)
+            .padding(5.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            modifier = Modifier
+                .width(16.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(accent)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(card)
+                .border(0.5.dp, line, RoundedCornerShape(4.dp))
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.8f)
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(line)
         )
     }
 }

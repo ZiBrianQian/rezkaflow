@@ -3,6 +3,8 @@ package com.rezkamodern.ui.screens.search
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rezkamodern.data.download.DownloadManagerFacade
+import com.rezkamodern.data.network.MirrorManager
+import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.data.repository.RezkaRepository
 import com.rezkamodern.domain.model.DownloadStatus
 import com.rezkamodern.domain.model.DownloadTaskInfo
@@ -78,7 +80,8 @@ private fun parseNumericRating(raw: String): Float =
 @OptIn(FlowPreview::class)
 class SearchViewModel(
     private val repository: RezkaRepository,
-    private val downloadFacade: DownloadManagerFacade
+    private val downloadFacade: DownloadManagerFacade,
+    private val appSettings: AppSettings? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SearchUiState())
@@ -86,6 +89,15 @@ class SearchViewModel(
 
     val searchHistory: StateFlow<List<String>> = downloadFacade.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val localBookmarkUrls: StateFlow<Set<String>> = downloadFacade.localBookmarkUrlsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val mirrorUrl: StateFlow<String> = appSettings?.settingsFlow
+        ?.map { MirrorManager.normalizeUrl(it.mirrorUrl) }
+        ?.distinctUntilChanged()
+        ?.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DEFAULT_MIRROR_URL)
+        ?: MutableStateFlow(DEFAULT_MIRROR_URL).asStateFlow()
 
     val completedDownloads: StateFlow<List<DownloadTaskInfo>> = downloadFacade.downloadsFlow
         .map { list ->
@@ -231,6 +243,19 @@ class SearchViewModel(
         }
     }
 
+    fun toggleLocalBookmark(film: FilmItem) {
+        viewModelScope.launch {
+            downloadFacade.toggleLocalBookmark(film)
+        }
+    }
+
+    fun buildDiscoveryUrl(relativePath: String, baseMirrorUrl: String = mirrorUrl.value): String {
+        val base = baseMirrorUrl.takeIf { it.isNotBlank() }
+            ?.let { MirrorManager.normalizeUrl(it) }
+            ?: DEFAULT_MIRROR_URL
+        return base + relativePath.trimStart('/')
+    }
+
     private fun runQuickSearch(query: String) {
         quickSearchJob?.cancel()
         quickSearchJob = viewModelScope.launch {
@@ -310,5 +335,9 @@ class SearchViewModel(
                 }
             )
         }
+    }
+
+    companion object {
+        const val DEFAULT_MIRROR_URL = "https://hdrezka.ag/"
     }
 }
