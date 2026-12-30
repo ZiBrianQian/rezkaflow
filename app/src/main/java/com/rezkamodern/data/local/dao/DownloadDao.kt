@@ -87,6 +87,16 @@ interface DownloadDao {
     )
     suspend fun markFailed(id: String, errorMessage: String)
 
+    @Query("SELECT * FROM downloads WHERE status IN ('QUEUED', 'DOWNLOADING') ORDER BY createdAt ASC")
+    suspend fun getPendingOrActive(): List<DownloadEntity>
+
+    @Query(
+        "UPDATE downloads " +
+            "SET status = 'PAUSED', speedBytesPerSec = 0, errorMessage = :reason " +
+            "WHERE status IN ('QUEUED', 'DOWNLOADING')"
+    )
+    suspend fun pauseAllStaleActive(reason: String?)
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
 }

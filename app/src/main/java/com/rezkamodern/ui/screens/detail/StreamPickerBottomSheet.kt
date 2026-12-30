@@ -25,12 +25,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
@@ -42,6 +45,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -70,6 +74,7 @@ import com.rezkamodern.domain.model.SubtitleTrack
 import com.rezkamodern.domain.model.VideoStream
 import com.rezkamodern.domain.model.VoiceItem
 import com.rezkamodern.ui.navigation.RezkaUiPalette
+import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -87,6 +92,12 @@ fun StreamPickerBottomSheet(
     onCopyLink: (String) -> Unit,
     onDownloadSeason: () -> Unit,
     onRetryStreams: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPauseDownload: (String) -> Unit,
+    onResumeDownload: (String) -> Unit,
+    onRetryDownload: (String) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onPlayOffline: (DownloadTaskInfo) -> Unit,
     onDismiss: () -> Unit
 ) {
     val details = state.details ?: return
@@ -109,6 +120,46 @@ fun StreamPickerBottomSheet(
     } else {
         selectedStream?.bestDownloadUrl
     }
+
+    val activeFilmDownloadCount = state.filmDownloads.count {
+        it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING
+    }
+
+    val selectedSeasonFilter = if (details.isSeries) state.selectedSeasonId else null
+    val selectedEpisodeFilter = if (details.isSeries) state.selectedEpisodeId else null
+    val selectedQualityFilter = selectedStream?.quality ?: state.selectedQuality
+
+    val matchingEpisodeDownloads = state.filmDownloads.filter { dl ->
+        dl.season == selectedSeasonFilter &&
+            dl.episode == selectedEpisodeFilter &&
+            (state.selectedVoice == null || dl.voiceId == state.selectedVoice.id)
+    }.ifEmpty {
+        state.filmDownloads.filter { dl ->
+            dl.season == selectedSeasonFilter && dl.episode == selectedEpisodeFilter
+        }
+    }
+
+    val exactQualityDownload: DownloadTaskInfo? = selectedQualityFilter?.let { q ->
+        matchingEpisodeDownloads.firstOrNull { it.quality.equals(q, ignoreCase = true) }
+    }
+
+    val selectedTaskDownload: DownloadTaskInfo? = exactQualityDownload
+        ?: matchingEpisodeDownloads.firstOrNull {
+            it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.PAUSED ||
+                it.status == DownloadStatus.FAILED
+        }
+        ?: matchingEpisodeDownloads.firstOrNull()
+
+    val cardDownload: DownloadTaskInfo? = selectedTaskDownload ?: if (mode == StreamPickerMode.DOWNLOAD) {
+        state.filmDownloads.firstOrNull {
+            it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.QUEUED ||
+                it.status == DownloadStatus.FAILED ||
+                it.status == DownloadStatus.PAUSED
+        }
+    } else null
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -144,12 +195,67 @@ fun StreamPickerBottomSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = "Закрыть",
-                        tint = RezkaUiPalette.TextSecondary
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (activeFilmDownloadCount > 0) {
+                                    RezkaUiPalette.Accent.copy(alpha = 0.2f)
+                                } else {
+                                    RezkaUiPalette.Surface
+                                }
+                            )
+                            .border(
+                                1.dp,
+                                if (activeFilmDownloadCount > 0) {
+                                    RezkaUiPalette.Accent.copy(alpha = 0.65f)
+                                } else {
+                                    RezkaUiPalette.Border
+                                },
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable(onClick = onOpenDownloads)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (activeFilmDownloadCount > 0) {
+                            CircularProgressIndicator(
+                                color = RezkaUiPalette.Accent,
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.8.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                tint = RezkaUiPalette.TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = if (activeFilmDownloadCount > 0) {
+                                "Загрузки ($activeFilmDownloadCount)"
+                            } else {
+                                "Загрузки"
+                            },
+                            color = RezkaUiPalette.TextPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Закрыть",
+                            tint = RezkaUiPalette.TextSecondary
+                        )
+                    }
                 }
             }
 
@@ -572,32 +678,100 @@ fun StreamPickerBottomSheet(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (cardDownload != null) {
+                    PickerDownloadStatusCard(
+                        task = cardDownload,
+                        onPause = { onPauseDownload(cardDownload.id) },
+                        onResume = { onResumeDownload(cardDownload.id) },
+                        onRetry = { onRetryDownload(cardDownload.id) },
+                        onCancel = { onCancelDownload(cardDownload.id) },
+                        onOpenDownloads = onOpenDownloads
+                    )
+                }
+
+                val smartTask = if (mode == StreamPickerMode.DOWNLOAD) exactQualityDownload else null
+                val primaryLabel: String
+                val primaryIcon: androidx.compose.ui.graphics.vector.ImageVector
+                val primaryEnabled: Boolean
+                val primaryClick: () -> Unit
+
+                when {
+                    smartTask != null && (smartTask.status == DownloadStatus.DOWNLOADING || smartTask.status == DownloadStatus.QUEUED) -> {
+                        val pctText = if (smartTask.status == DownloadStatus.DOWNLOADING && smartTask.totalBytes > 0L) {
+                            val pct = ((smartTask.downloadedBytes * 100L) / smartTask.totalBytes).toInt().coerceIn(0, 100)
+                            " $pct%"
+                        } else ""
+                        primaryLabel = if (smartTask.status == DownloadStatus.DOWNLOADING) {
+                            "Скачивается$pctText • Открыть загрузки"
+                        } else {
+                            "В очереди • Открыть загрузки"
+                        }
+                        primaryIcon = Icons.Rounded.Download
+                        primaryEnabled = true
+                        primaryClick = onOpenDownloads
+                    }
+
+                    smartTask != null && smartTask.status == DownloadStatus.PAUSED -> {
+                        primaryLabel = "Продолжить загрузку"
+                        primaryIcon = Icons.Rounded.PlayArrow
+                        primaryEnabled = true
+                        primaryClick = { onResumeDownload(smartTask.id) }
+                    }
+
+                    smartTask != null && smartTask.status == DownloadStatus.FAILED -> {
+                        primaryLabel = "Повторить загрузку"
+                        primaryIcon = Icons.Rounded.Refresh
+                        primaryEnabled = true
+                        primaryClick = { onRetryDownload(smartTask.id) }
+                    }
+
+                    smartTask != null && smartTask.status == DownloadStatus.COMPLETED -> {
+                        primaryLabel = "Скачано • Смотреть офлайн"
+                        primaryIcon = Icons.Rounded.PlayArrow
+                        primaryEnabled = true
+                        primaryClick = { onPlayOffline(smartTask) }
+                    }
+
+                    else -> {
+                        primaryLabel = buildString {
+                            append(if (mode == StreamPickerMode.WATCH) "Смотреть" else "Скачать")
+                            if (selectedStream != null) append(" • ${selectedStream.quality}")
+                        }
+                        primaryIcon = if (mode == StreamPickerMode.WATCH) Icons.Rounded.PlayArrow else Icons.Rounded.Download
+                        primaryEnabled = !state.isStreamsLoading && !actionUrl.isNullOrBlank() && !state.isBatchDownloading
+                        primaryClick = onPrimaryAction
+                    }
+                }
+
                 Button(
-                    onClick = onPrimaryAction,
-                    enabled = !state.isStreamsLoading && !actionUrl.isNullOrBlank() && !state.isBatchDownloading,
+                    onClick = primaryClick,
+                    enabled = primaryEnabled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = RezkaUiPalette.Accent,
+                        containerColor = if (smartTask?.status == DownloadStatus.COMPLETED) {
+                            RezkaUiPalette.Success
+                        } else {
+                            RezkaUiPalette.Accent
+                        },
                         contentColor = Color.White,
                         disabledContainerColor = RezkaUiPalette.Border
                     )
                 ) {
                     Icon(
-                        imageVector = if (mode == StreamPickerMode.WATCH) Icons.Rounded.PlayArrow else Icons.Rounded.Download,
+                        imageVector = primaryIcon,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = buildString {
-                            append(if (mode == StreamPickerMode.WATCH) "Смотреть" else "Скачать")
-                            if (selectedStream != null) append(" • ${selectedStream.quality}")
-                        },
+                        text = primaryLabel,
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -659,6 +833,168 @@ fun StreamPickerBottomSheet(
 }
 
 @Composable
+private fun PickerDownloadStatusCard(
+    task: DownloadTaskInfo,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onRetry: () -> Unit,
+    onCancel: () -> Unit,
+    onOpenDownloads: () -> Unit
+) {
+    val progress = if (task.totalBytes > 0L) {
+        (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else null
+    val statusColor = when (task.status) {
+        DownloadStatus.DOWNLOADING -> RezkaUiPalette.Accent
+        DownloadStatus.COMPLETED -> RezkaUiPalette.Success
+        DownloadStatus.FAILED -> Color(0xFFFF6B6B)
+        DownloadStatus.PAUSED -> RezkaUiPalette.Gold
+        else -> RezkaUiPalette.TextSecondary
+    }
+    val epLabel = buildString {
+        if (!task.season.isNullOrBlank() && !task.episode.isNullOrBlank()) {
+            append("S${task.season} E${task.episode} • ")
+        }
+        append(task.voiceName.ifBlank { "Оригинал" })
+        append(" • ${task.quality}")
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(RezkaUiPalette.Elevated)
+            .border(1.dp, statusColor.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = epLabel,
+                    color = RezkaUiPalette.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = formatDownloadStatusSummary(task),
+                    color = statusColor,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                when (task.status) {
+                    DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
+                        IconButton(onClick = onPause, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Pause,
+                                contentDescription = "Пауза",
+                                tint = RezkaUiPalette.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    DownloadStatus.PAUSED -> {
+                        IconButton(onClick = onResume, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Продолжить",
+                                tint = RezkaUiPalette.Accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    DownloadStatus.FAILED -> {
+                        IconButton(onClick = onRetry, modifier = Modifier.size(30.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Повторить",
+                                tint = RezkaUiPalette.Accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+                if (task.status != DownloadStatus.COMPLETED) {
+                    IconButton(onClick = onCancel, modifier = Modifier.size(30.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "Отменить",
+                            tint = RezkaUiPalette.TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.PAUSED) {
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = statusColor,
+                    trackColor = RezkaUiPalette.Background
+                )
+            } else if (task.status != DownloadStatus.PAUSED) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = statusColor,
+                    trackColor = RezkaUiPalette.Background
+                )
+            }
+        }
+
+        if (!task.errorMessage.isNullOrBlank()) {
+            Text(
+                text = task.errorMessage,
+                color = if (task.status == DownloadStatus.FAILED) Color(0xFFFF8A80) else RezkaUiPalette.TextSecondary,
+                fontSize = 10.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onOpenDownloads)
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Открыть загрузки",
+                color = RezkaUiPalette.Accent,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = RezkaUiPalette.Accent,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun EpisodePill(
     label: String,
     selected: Boolean,
@@ -677,6 +1013,10 @@ private fun EpisodePill(
                 color = when {
                     selected -> RezkaUiPalette.Accent
                     downloadStatus == DownloadStatus.COMPLETED -> RezkaUiPalette.Success
+                    downloadStatus == DownloadStatus.FAILED -> Color(0xFFFF6B6B)
+                    downloadStatus == DownloadStatus.PAUSED -> RezkaUiPalette.Gold
+                    downloadStatus == DownloadStatus.DOWNLOADING || downloadStatus == DownloadStatus.QUEUED ->
+                        RezkaUiPalette.Accent.copy(alpha = 0.7f)
                     else -> RezkaUiPalette.Border
                 },
                 shape = RoundedCornerShape(10.dp)

@@ -5,8 +5,9 @@
 -keep class com.rezkamodern.data.local.** { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
 
-# Keep WorkManager worker instantiated via reflection
+# Keep WorkManager worker and download foreground service
 -keep class com.rezkamodern.data.download.DownloadWorker { *; }
+-keep class com.rezkamodern.data.download.DownloadForegroundService { *; }
 
 # Keep PlayerLaunchArgs
 -keep class com.rezkamodern.player.PlayerLaunchArgs { *; }

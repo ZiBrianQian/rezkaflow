@@ -28,6 +28,7 @@
             android:name=".MainActivity"
             android:configChanges="screenSize|orientation|keyboardHidden"
             android:exported="true"
+            android:launchMode="singleTop"
             android:theme="@style/Theme.RezkaFlow.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -43,6 +44,11 @@
             android:launchMode="singleTop"
             android:supportsPictureInPicture="true"
             android:theme="@style/Theme.RezkaFlow" />
+
+        <service
+            android:name=".data.download.DownloadForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"

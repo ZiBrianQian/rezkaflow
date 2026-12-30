@@ -329,7 +329,7 @@ class HlsDownloader(
         checkControl: suspend () -> Unit,
         onProgress: suspend (DownloadProgressUpdate) -> Unit
     ): DownloadCompletion = withContext(Dispatchers.IO) {
-        val headers = DownloadEngine.buildHeaders(settings)
+        val headers = DownloadEngine.buildHeaders(settings, task.streamUrl)
         val tempDir = DownloadStorageHelper.getTaskTempDir(context, task.id)
         val segmentsDir = File(tempDir, "hls_segments").apply { mkdirs() }
 

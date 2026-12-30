@@ -74,6 +74,7 @@ data class FilmDetailUiState(
 
 sealed interface DetailEvent {
     data class ShowMessage(val message: String) : DetailEvent
+    data class DownloadEnqueued(val message: String) : DetailEvent
     data class OpenPlayer(val args: PlayerLaunchArgs) : DetailEvent
     data class OpenExternalPlayer(val title: String, val url: String, val subtitleUrl: String?) : DetailEvent
     data class OpenExternalDownloader(val title: String, val url: String) : DetailEvent
@@ -535,7 +536,56 @@ class FilmDetailViewModel(
             } else {
                 ""
             }
-            _events.emit(DetailEvent.ShowMessage("Добавлено в загрузки: ${details.title}$epLabel"))
+            _events.emit(DetailEvent.DownloadEnqueued("Началась загрузка: ${details.title}$epLabel"))
+        }
+    }
+
+    fun pauseDownload(taskId: String) {
+        viewModelScope.launch { downloadFacade.pause(taskId) }
+    }
+
+    fun resumeDownload(taskId: String) {
+        viewModelScope.launch { downloadFacade.resume(taskId) }
+    }
+
+    fun retryDownload(taskId: String) {
+        viewModelScope.launch { downloadFacade.retry(taskId) }
+    }
+
+    fun cancelDownload(taskId: String) {
+        viewModelScope.launch { downloadFacade.cancelAndDelete(taskId) }
+    }
+
+    fun playOfflineDownload(task: DownloadTaskInfo) {
+        val localUri = task.contentUri ?: task.localFilePath
+        if (localUri.isNullOrBlank()) {
+            viewModelScope.launch {
+                _events.emit(DetailEvent.ShowMessage("Локальный файл не найден"))
+            }
+            return
+        }
+        viewModelScope.launch {
+            val key = buildWatchProgressKey(task.filmId, task.voiceId, task.season, task.episode)
+            val savedProgress = downloadFacade.getWatchProgress(key)
+            val args = PlayerLaunchArgs(
+                filmId = task.filmId,
+                filmUrl = filmUrl,
+                filmTitle = task.filmTitle,
+                posterUrl = task.posterUrl,
+                voiceId = task.voiceId,
+                voiceName = task.voiceName,
+                season = task.season,
+                episode = task.episode,
+                quality = task.quality,
+                streamUrl = localUri,
+                isHls = task.isHls,
+                isLocalFile = true,
+                subtitleUrl = task.subtitleLocalPath,
+                subtitleLang = task.subtitleLang,
+                startPositionMs = savedProgress?.positionMs ?: 0L
+            )
+            _uiState.update { it.copy(pickerMode = null) }
+            _events.emit(DetailEvent.OpenPlayer(args))
         }
     }
 
@@ -599,7 +649,7 @@ class FilmDetailViewModel(
                         pickerMode = null
                     )
                 }
-                _events.emit(DetailEvent.ShowMessage("Добавлено в загрузки: ${requests.size} серий"))
+                _events.emit(DetailEvent.DownloadEnqueued("Добавлено в загрузки: ${requests.size} серий"))
             } else {
                 _uiState.update {
                     it.copy(isBatchDownloading = false, batchDownloadProgress = null)

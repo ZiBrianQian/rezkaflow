@@ -13,6 +13,7 @@ class AppContainer(context: Context) {
 
     val appSettings: AppSettings by lazy { AppSettings(appContext) }
     val httpClient: OkHttpClient by lazy { HttpClientFactory.create(appContext, appSettings) }
+    val downloadHttpClient: OkHttpClient by lazy { HttpClientFactory.createDownloadClient() }
     val database: AppDatabase by lazy { AppDatabase.create(appContext) }
     val repository: RezkaRepository by lazy { RezkaRepository(httpClient, appSettings) }
     val downloadFacade: DownloadManagerFacade by lazy {

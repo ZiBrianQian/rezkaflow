@@ -1,8 +1,10 @@
 package com.rezkamodern.ui.screens.downloads
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -49,6 +51,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,6 +69,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -78,7 +84,7 @@ import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.formatBytesRu
-import com.rezkamodern.ui.navigation.formatSpeedRu
+import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import kotlinx.coroutines.launch
 
@@ -95,6 +101,7 @@ fun DownloadsScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -102,6 +109,7 @@ fun DownloadsScreen(
 
     val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     var notificationBannerDismissed by rememberSaveable { mutableStateOf(false) }
+    var notificationRequestedOnce by rememberSaveable { mutableStateOf(false) }
     var hasNotificationPermission by remember {
         mutableStateOf(
             !needsNotificationPermission ||
@@ -112,10 +120,42 @@ fun DownloadsScreen(
         )
     }
 
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && needsNotificationPermission) {
+                hasNotificationPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val openAppNotificationSettings: () -> Unit = {
+        runCatching {
+            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = android.net.Uri.fromParts("package", context.packageName, null)
+                }
+            }
+            context.startActivity(intent)
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasNotificationPermission = granted
+        if (!granted && notificationRequestedOnce) {
+            openAppNotificationSettings()
+        }
+        notificationRequestedOnce = true
     }
 
     val playOffline: (DownloadTaskInfo) -> Unit = { task ->
@@ -195,12 +235,18 @@ fun DownloadsScreen(
                     )
                     TextButton(
                         onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            if (notificationRequestedOnce) {
+                                openAppNotificationSettings()
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         }
                     ) {
-                        Text("Включить", color = RezkaUiPalette.Accent, fontSize = 12.sp)
+                        Text(
+                            text = if (notificationRequestedOnce) "Настройки" else "Включить",
+                            color = RezkaUiPalette.Accent,
+                            fontSize = 12.sp
+                        )
                     }
                     IconButton(
                         onClick = { notificationBannerDismissed = true },
@@ -249,6 +295,11 @@ fun DownloadsScreen(
                             text = "Скачано: ${state.completedTasks.size} • В очереди: ${state.activeTasks.size}",
                             fontSize = 11.sp,
                             color = RezkaUiPalette.TextSecondary
+                        )
+                        Text(
+                            text = "Сохраняется в Загрузки / RezkaFlow",
+                            fontSize = 10.sp,
+                            color = RezkaUiPalette.TextSecondary.copy(alpha = 0.8f)
                         )
                     }
                 }
@@ -384,14 +435,6 @@ private fun ActiveDownloadCard(
         (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
     } else null
 
-    val statusText = when (task.status) {
-        DownloadStatus.QUEUED -> "В очереди"
-        DownloadStatus.DOWNLOADING -> "Скачивается"
-        DownloadStatus.PAUSED -> "Пауза"
-        DownloadStatus.FAILED -> "Ошибка"
-        DownloadStatus.COMPLETED -> "Готово"
-        DownloadStatus.CANCELED -> "Отменено"
-    }
     val statusColor = when (task.status) {
         DownloadStatus.DOWNLOADING -> RezkaUiPalette.Accent
         DownloadStatus.FAILED -> Color(0xFFFF6B6B)
@@ -461,33 +504,18 @@ private fun ActiveDownloadCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val sizeLabel = if (task.totalBytes > 0L) {
-                    "${formatBytesRu(task.downloadedBytes)} / ${formatBytesRu(task.totalBytes)}"
-                } else {
-                    formatBytesRu(task.downloadedBytes)
-                }
-                val speed = if (task.status == DownloadStatus.DOWNLOADING) {
-                    formatSpeedRu(task.speedBytesPerSec)
-                } else ""
-
-                Text(
-                    text = listOfNotNull(statusText, sizeLabel, speed.takeIf { it.isNotBlank() }).joinToString(" • "),
-                    fontSize = 10.sp,
-                    color = statusColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (task.status == DownloadStatus.FAILED && !task.errorMessage.isNullOrBlank()) {
+            Text(
+                text = formatDownloadStatusSummary(task),
+                fontSize = 10.sp,
+                color = statusColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!task.errorMessage.isNullOrBlank()) {
                 Text(
                     text = task.errorMessage,
                     fontSize = 10.sp,
-                    color = Color(0xFFFF8A80),
+                    color = if (task.status == DownloadStatus.FAILED) Color(0xFFFF8A80) else RezkaUiPalette.TextSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )

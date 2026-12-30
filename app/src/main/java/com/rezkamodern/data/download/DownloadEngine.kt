@@ -231,10 +231,17 @@ object DownloadStorageHelper {
     }
 }
 
-class DownloadEngine(
-    private val context: Context,
-    private val httpClient: OkHttpClient
+class DownloadEngine private constructor(
+    private val contextOrNull: Context?,
+    private val httpClient: OkHttpClient,
+    @Suppress("UNUSED_PARAMETER") marker: Unit
 ) {
+    constructor(context: Context, httpClient: OkHttpClient) : this(context, httpClient, Unit)
+
+    internal constructor(httpClient: OkHttpClient) : this(null, httpClient, Unit)
+
+    private val context: Context
+        get() = checkNotNull(contextOrNull) { "Android Context is required for storage export" }
     companion object {
         private const val TAG = "DownloadEngine"
         private const val MULTITHREAD_THRESHOLD_BYTES = 2L * 1024L * 1024L
@@ -243,14 +250,25 @@ class DownloadEngine(
         private const val CONTROL_CHECK_INTERVAL_MS = 200L
         private val RETRY_DELAYS_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L)
 
-        fun buildHeaders(settings: UserSettings): Map<String, String> = buildMap {
+        fun buildHeaders(settings: UserSettings, targetUrl: String? = null): Map<String, String> = buildMap {
             put("User-Agent", settings.userAgent.ifBlank { AppSettings.DEFAULT_USER_AGENT })
             if (settings.mirrorUrl.isNotBlank()) {
                 put("Referer", settings.mirrorUrl)
             }
-            if (settings.cookiesHeader.isNotBlank()) {
+            if (settings.cookiesHeader.isNotBlank() && shouldAttachCookies(settings.mirrorUrl, targetUrl)) {
                 put("Cookie", settings.cookiesHeader)
             }
+        }
+
+        private fun shouldAttachCookies(mirrorUrl: String, targetUrl: String?): Boolean {
+            if (targetUrl.isNullOrBlank()) return true
+            val mirrorHost = extractHost(mirrorUrl) ?: return false
+            val targetHost = extractHost(targetUrl) ?: return false
+            return mirrorHost.equals(targetHost, ignoreCase = true)
+        }
+
+        private fun extractHost(rawUrl: String): String? {
+            return runCatching { java.net.URI(rawUrl).host?.takeIf { it.isNotBlank() } }.getOrNull()
         }
 
         internal suspend fun executeCancellable(
@@ -310,20 +328,70 @@ class DownloadEngine(
         checkControl: suspend () -> Unit,
         onProgress: suspend (DownloadProgressUpdate) -> Unit
     ): DownloadCompletion = withContext(Dispatchers.IO) {
-        val headers = buildHeaders(settings)
+        val headers = buildHeaders(settings, task.streamUrl)
         val tempDir = DownloadStorageHelper.getTaskTempDir(context, task.id)
         val mergedFile = File(tempDir, "video.tmp")
         val threads = settings.downloadThreads.coerceIn(1, 4)
 
-        val probe = retryWithBackoff(checkControl) {
-            probeRemote(task.streamUrl, headers)
+        val totalBytes = downloadToTempFile(
+            url = task.streamUrl,
+            headers = headers,
+            tempDir = tempDir,
+            mergedFile = mergedFile,
+            threadCount = threads,
+            checkControl = checkControl,
+            onProgress = onProgress
+        )
+
+        val finalSize = mergedFile.length()
+        if (finalSize <= 0L) {
+            throw IOException("Загруженный файл пуст")
         }
+
+        checkControl()
+        val exportResult = DownloadStorageHelper.exportToStorage(
+            context = context,
+            tempFile = mergedFile,
+            fileName = task.fileName,
+            mimeType = if (task.isHls) "video/mp2t" else "video/mp4"
+        )
+
+        val subtitleHeaders = task.subtitleUrl?.let { buildHeaders(settings, it) } ?: headers
+        val subtitleRef = downloadAndExportSubtitle(
+            subtitleUrl = task.subtitleUrl,
+            subtitleLang = task.subtitleLang,
+            videoFileName = task.fileName,
+            headers = subtitleHeaders,
+            tempDir = tempDir
+        )
+
+        DownloadCompletion(
+            localFilePath = exportResult.localFilePath,
+            contentUri = exportResult.contentUri,
+            subtitleLocalPath = subtitleRef,
+            totalBytes = maxOf(finalSize, totalBytes)
+        )
+    }
+
+    internal suspend fun downloadToTempFile(
+        url: String,
+        headers: Map<String, String>,
+        tempDir: File,
+        mergedFile: File,
+        threadCount: Int,
+        checkControl: suspend () -> Unit,
+        onProgress: suspend (DownloadProgressUpdate) -> Unit
+    ): Long {
+        onProgress(DownloadProgressUpdate(0L, 0L, 0L))
+
+        val probe = probeRemote(url, headers)
         val effectiveUrl = probe.finalUrl
         var totalBytes = probe.contentLength
+        val safeThreads = threadCount.coerceIn(1, 4)
 
         val shouldMultiThread = probe.supportsRange &&
             totalBytes > MULTITHREAD_THRESHOLD_BYTES &&
-            threads > 1
+            safeThreads > 1
 
         if (shouldMultiThread) {
             try {
@@ -331,15 +399,42 @@ class DownloadEngine(
                     url = effectiveUrl,
                     headers = headers,
                     totalBytes = totalBytes,
-                    threadCount = threads,
+                    threadCount = safeThreads,
                     tempDir = tempDir,
                     mergedFile = mergedFile,
                     checkControl = checkControl,
                     onProgress = onProgress
                 )
-            } catch (_: RangeNotSupportedException) {
+            } catch (e: DownloadControlException) {
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RangeNotSupportedException) {
                 Log.w(TAG, "Server stopped honoring Range during chunked download; falling back to single stream")
-                cleanupPartFiles(tempDir, threads)
+                cleanupPartFiles(tempDir, safeThreads)
+                totalBytes = downloadSingleStream(
+                    url = effectiveUrl,
+                    headers = headers,
+                    knownTotalBytes = totalBytes,
+                    tempFile = mergedFile,
+                    checkControl = checkControl,
+                    onProgress = onProgress
+                )
+            } catch (e: DownloadPermanentException) {
+                Log.w(TAG, "Multi-threaded Range rejected (${e.userMessage}); falling back to single stream")
+                cleanupPartFiles(tempDir, safeThreads)
+                totalBytes = downloadSingleStream(
+                    url = effectiveUrl,
+                    headers = headers,
+                    knownTotalBytes = -1L,
+                    tempFile = mergedFile,
+                    checkControl = checkControl,
+                    onProgress = onProgress
+                )
+            } catch (e: IOException) {
+                Log.w(TAG, "Multi-threaded download error (${e.message}); falling back to single stream")
+                cleanupPartFiles(tempDir, safeThreads)
+                checkControl()
                 totalBytes = downloadSingleStream(
                     url = effectiveUrl,
                     headers = headers,
@@ -359,34 +454,7 @@ class DownloadEngine(
                 onProgress = onProgress
             )
         }
-
-        val finalSize = mergedFile.length()
-        if (finalSize <= 0L) {
-            throw IOException("Загруженный файл пуст")
-        }
-
-        checkControl()
-        val exportResult = DownloadStorageHelper.exportToStorage(
-            context = context,
-            tempFile = mergedFile,
-            fileName = task.fileName,
-            mimeType = if (task.isHls) "video/mp2t" else "video/mp4"
-        )
-
-        val subtitleRef = downloadAndExportSubtitle(
-            subtitleUrl = task.subtitleUrl,
-            subtitleLang = task.subtitleLang,
-            videoFileName = task.fileName,
-            headers = headers,
-            tempDir = tempDir
-        )
-
-        DownloadCompletion(
-            localFilePath = exportResult.localFilePath,
-            contentUri = exportResult.contentUri,
-            subtitleLocalPath = subtitleRef,
-            totalBytes = maxOf(finalSize, totalBytes)
-        )
+        return totalBytes
     }
 
     suspend fun downloadAndExportSubtitle(
@@ -455,9 +523,6 @@ class DownloadEngine(
                     response.code == 404 || response.code == 410 -> {
                         throwForHttpCode(response.code, response.message)
                     }
-                    isRetryableHttpCode(response.code) -> {
-                        throw IOException("HTTP ${response.code}: ${response.message}")
-                    }
                     else -> {
                         needRangeProbe = true
                     }
@@ -481,30 +546,59 @@ class DownloadEngine(
             .applyHeaders(headers)
             .build()
 
-        executeCancellable(httpClient, rangeRequest).use { response ->
-            val resolvedUrl = response.request.url.toString()
-            return when (response.code) {
-                206 -> {
-                    val rangeTotal = parseContentRangeTotal(response.header("Content-Range"))
-                    ProbeResult(
-                        contentLength = if (rangeTotal > 0L) rangeTotal else headLength,
-                        supportsRange = true,
-                        finalUrl = resolvedUrl
-                    )
-                }
-                200 -> {
-                    val len = response.header("Content-Length")?.toLongOrNull() ?: headLength
-                    ProbeResult(
-                        contentLength = len,
-                        supportsRange = false,
-                        finalUrl = resolvedUrl
-                    )
-                }
-                else -> {
-                    throwForHttpCode(response.code, response.message)
-                    error("Unreachable")
+        return try {
+            executeCancellable(httpClient, rangeRequest).use { response ->
+                val resolvedUrl = response.request.url.toString()
+                when (response.code) {
+                    206 -> {
+                        val rangeTotal = parseContentRangeTotal(response.header("Content-Range"))
+                        ProbeResult(
+                            contentLength = if (rangeTotal > 0L) rangeTotal else headLength,
+                            supportsRange = true,
+                            finalUrl = resolvedUrl
+                        )
+                    }
+                    200 -> {
+                        val len = response.header("Content-Length")?.toLongOrNull() ?: headLength
+                        ProbeResult(
+                            contentLength = len,
+                            supportsRange = false,
+                            finalUrl = resolvedUrl
+                        )
+                    }
+                    404, 410 -> {
+                        throwForHttpCode(response.code, response.message)
+                        error("Unreachable")
+                    }
+                    403, 405, 416, 501 -> {
+                        Log.w(TAG, "Range probe returned HTTP ${response.code}; falling back to plain GET")
+                        ProbeResult(
+                            contentLength = headLength,
+                            supportsRange = false,
+                            finalUrl = resolvedUrl
+                        )
+                    }
+                    else -> {
+                        Log.w(TAG, "Range probe returned HTTP ${response.code}; falling back to plain GET")
+                        ProbeResult(
+                            contentLength = headLength,
+                            supportsRange = false,
+                            finalUrl = resolvedUrl
+                        )
+                    }
                 }
             }
+        } catch (e: DownloadPermanentException) {
+            throw e
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            Log.w(TAG, "Range probe failed (${e.message}); falling back to plain GET")
+            ProbeResult(
+                contentLength = headLength,
+                supportsRange = false,
+                finalUrl = finalUrl
+            )
         }
     }
 

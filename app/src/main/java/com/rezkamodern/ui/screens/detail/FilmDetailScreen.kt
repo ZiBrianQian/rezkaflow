@@ -1,8 +1,13 @@
 package com.rezkamodern.ui.screens.detail
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,12 +39,16 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.AlertDialog
@@ -51,11 +60,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,6 +91,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
@@ -87,6 +100,7 @@ import com.rezkamodern.di.AppContainer
 import com.rezkamodern.domain.model.CollectionItem
 import com.rezkamodern.domain.model.CommentItem
 import com.rezkamodern.domain.model.DownloadStatus
+import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.FilmDetails
 import com.rezkamodern.domain.model.PersonItem
 import com.rezkamodern.domain.model.ScheduleGroup
@@ -96,6 +110,7 @@ import com.rezkamodern.ui.components.FilmCard
 import com.rezkamodern.ui.components.RatingBadge
 import com.rezkamodern.ui.components.ShimmerBox
 import com.rezkamodern.ui.navigation.RezkaUiPalette
+import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
 import com.rezkamodern.ui.navigation.formatDurationMs
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 
@@ -106,6 +121,7 @@ fun FilmDetailScreen(
     container: AppContainer,
     onBack: () -> Unit,
     onFilmClick: (String) -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val viewModel: FilmDetailViewModel = viewModel(
@@ -124,6 +140,21 @@ fun FilmDetailScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    val maybeRequestNotificationPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     var expandDescription by rememberSaveable { mutableStateOf(false) }
     var expandSchedule by rememberSaveable { mutableStateOf(false) }
     var expandCollection by rememberSaveable { mutableStateOf(false) }
@@ -133,6 +164,16 @@ fun FilmDetailScreen(
         viewModel.events.collect { event ->
             when (event) {
                 is DetailEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is DetailEvent.DownloadEnqueued -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = event.message,
+                        actionLabel = "Загрузки",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        onOpenDownloads()
+                    }
+                }
                 is DetailEvent.OpenPlayer -> {
                     context.startActivity(PlayerActivity.createIntent(context, event.args))
                 }
@@ -221,6 +262,12 @@ fun FilmDetailScreen(
                     val offlineCompletedCount = state.filmDownloads.count {
                         it.status == DownloadStatus.COMPLETED
                     }
+                    val nonCompletedDownloads = state.filmDownloads.filter {
+                        it.status == DownloadStatus.QUEUED ||
+                            it.status == DownloadStatus.DOWNLOADING ||
+                            it.status == DownloadStatus.PAUSED ||
+                            it.status == DownloadStatus.FAILED
+                    }
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
@@ -232,8 +279,10 @@ fun FilmDetailScreen(
                                 details = details,
                                 state = state,
                                 offlineCompletedCount = offlineCompletedCount,
+                                activeFilmDownloads = nonCompletedDownloads,
                                 hasAnyBookmark = hasAnyBookmark,
                                 onBack = onBack,
+                                onOpenDownloads = onOpenDownloads,
                                 onWatchClick = viewModel::resumePrimary,
                                 onDownloadClick = { viewModel.openStreamPicker(StreamPickerMode.DOWNLOAD) },
                                 onBookmarkClick = {
@@ -256,6 +305,22 @@ fun FilmDetailScreen(
                                     }
                                 }
                             )
+                        }
+
+                        if (nonCompletedDownloads.isNotEmpty()) {
+                            item(key = "film_downloads_inline") {
+                                FilmDownloadsInlineCard(
+                                    tasks = nonCompletedDownloads,
+                                    onPause = viewModel::pauseDownload,
+                                    onResume = viewModel::resumeDownload,
+                                    onRetry = viewModel::retryDownload,
+                                    onCancel = viewModel::cancelDownload,
+                                    onOpenDownloads = onOpenDownloads,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
                         }
 
                         // Genres chips
@@ -533,6 +598,7 @@ fun FilmDetailScreen(
                                 if (pickerMode == StreamPickerMode.WATCH) {
                                     viewModel.playSelected(forceExternal = false)
                                 } else {
+                                    maybeRequestNotificationPermission()
                                     viewModel.downloadSelected(useExternalDownloaderOverride = false)
                                 }
                             },
@@ -542,8 +608,26 @@ fun FilmDetailScreen(
                                 ExternalDownloadHelper.copyLinkToClipboard(context, details.title, url)
                                 viewModel.dismissStreamPicker()
                             },
-                            onDownloadSeason = viewModel::downloadSelectedSeason,
+                            onDownloadSeason = {
+                                maybeRequestNotificationPermission()
+                                viewModel.downloadSelectedSeason()
+                            },
                             onRetryStreams = viewModel::retryStreams,
+                            onOpenDownloads = {
+                                viewModel.dismissStreamPicker()
+                                onOpenDownloads()
+                            },
+                            onPauseDownload = viewModel::pauseDownload,
+                            onResumeDownload = { taskId ->
+                                maybeRequestNotificationPermission()
+                                viewModel.resumeDownload(taskId)
+                            },
+                            onRetryDownload = { taskId ->
+                                maybeRequestNotificationPermission()
+                                viewModel.retryDownload(taskId)
+                            },
+                            onCancelDownload = viewModel::cancelDownload,
+                            onPlayOffline = viewModel::playOfflineDownload,
                             onDismiss = viewModel::dismissStreamPicker
                         )
                     }
@@ -611,14 +695,226 @@ fun FilmDetailScreen(
     }
 }
 
+@Composable
+private fun FilmDownloadsInlineCard(
+    tasks: List<DownloadTaskInfo>,
+    onPause: (String) -> Unit,
+    onResume: (String) -> Unit,
+    onRetry: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    onOpenDownloads: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(14.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Download,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Загрузки этого тайтла (${tasks.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = RezkaUiPalette.TextPrimary
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onOpenDownloads)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Все загрузки",
+                    color = RezkaUiPalette.Accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+
+        tasks.take(3).forEach { task ->
+            val progress = if (task.totalBytes > 0L) {
+                (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+            } else null
+            val statusColor = when (task.status) {
+                DownloadStatus.DOWNLOADING -> RezkaUiPalette.Accent
+                DownloadStatus.FAILED -> Color(0xFFFF6B6B)
+                DownloadStatus.PAUSED -> RezkaUiPalette.Gold
+                else -> RezkaUiPalette.TextSecondary
+            }
+            val label = buildString {
+                if (!task.season.isNullOrBlank() && !task.episode.isNullOrBlank()) {
+                    append("S${task.season} E${task.episode} • ")
+                }
+                append(task.voiceName.ifBlank { "Оригинал" })
+                append(" • ${task.quality}")
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(RezkaUiPalette.Elevated)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = label,
+                            color = RezkaUiPalette.TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = formatDownloadStatusSummary(task),
+                            color = statusColor,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        when (task.status) {
+                            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
+                                IconButton(
+                                    onClick = { onPause(task.id) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Pause,
+                                        contentDescription = "Пауза",
+                                        tint = RezkaUiPalette.TextPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            DownloadStatus.PAUSED -> {
+                                IconButton(
+                                    onClick = { onResume(task.id) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Продолжить",
+                                        tint = RezkaUiPalette.Accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            DownloadStatus.FAILED -> {
+                                IconButton(
+                                    onClick = { onRetry(task.id) },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Повторить",
+                                        tint = RezkaUiPalette.Accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
+                        IconButton(
+                            onClick = { onCancel(task.id) },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Отменить",
+                                tint = RezkaUiPalette.TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = statusColor,
+                        trackColor = RezkaUiPalette.Background
+                    )
+                } else if (task.status == DownloadStatus.DOWNLOADING || task.status == DownloadStatus.QUEUED) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = statusColor,
+                        trackColor = RezkaUiPalette.Background
+                    )
+                }
+
+                if (!task.errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = task.errorMessage,
+                        color = if (task.status == DownloadStatus.FAILED) Color(0xFFFF8A80) else RezkaUiPalette.TextSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        if (tasks.size > 3) {
+            Text(
+                text = "И ещё ${tasks.size - 3} в очереди — нажмите «Все загрузки»",
+                color = RezkaUiPalette.TextSecondary,
+                fontSize = 11.sp,
+                modifier = Modifier.clickable(onClick = onOpenDownloads)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeroSection(
     details: FilmDetails,
     state: FilmDetailUiState,
     offlineCompletedCount: Int,
+    activeFilmDownloads: List<DownloadTaskInfo>,
     hasAnyBookmark: Boolean,
     onBack: () -> Unit,
+    onOpenDownloads: () -> Unit,
     onWatchClick: () -> Unit,
     onDownloadClick: () -> Unit,
     onBookmarkClick: () -> Unit,
@@ -686,28 +982,64 @@ private fun HeroSection(
                     )
                 }
 
-                if (offlineCompletedCount > 0) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(RezkaUiPalette.Success.copy(alpha = 0.22f))
-                            .border(1.dp, RezkaUiPalette.Success.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = RezkaUiPalette.Success,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Офлайн ($offlineCompletedCount)",
-                            color = RezkaUiPalette.TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                val liveDownloading = activeFilmDownloads.firstOrNull {
+                    it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+                }
+                when {
+                    liveDownloading != null -> {
+                        val pctText = if (liveDownloading.totalBytes > 0L) {
+                            val pct = ((liveDownloading.downloadedBytes * 100L) / liveDownloading.totalBytes)
+                                .toInt().coerceIn(0, 100)
+                            " $pct%"
+                        } else ""
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(RezkaUiPalette.Accent.copy(alpha = 0.25f))
+                                .border(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.7f), RoundedCornerShape(20.dp))
+                                .clickable(onClick = onOpenDownloads)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = RezkaUiPalette.Accent,
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.8.dp
+                            )
+                            Text(
+                                text = "Загрузки (${activeFilmDownloads.size})$pctText",
+                                color = RezkaUiPalette.TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    offlineCompletedCount > 0 -> {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(RezkaUiPalette.Success.copy(alpha = 0.22f))
+                                .border(1.dp, RezkaUiPalette.Success.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                                .clickable(onClick = onOpenDownloads)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = RezkaUiPalette.Success,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Офлайн ($offlineCompletedCount)",
+                                color = RezkaUiPalette.TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
             }

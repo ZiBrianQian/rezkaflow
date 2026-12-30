@@ -8,19 +8,29 @@ import coil.memory.MemoryCache
 import com.rezkamodern.data.download.DownloadDepsHolder
 import com.rezkamodern.di.AppContainer
 import com.rezkamodern.player.PlayerDepsHolder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class RezkaApp : Application(), ImageLoaderFactory {
 
     lateinit var container: AppContainer
         private set
 
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
 
-        DownloadDepsHolder.httpClientProvider = { container.httpClient }
+        DownloadDepsHolder.httpClientProvider = { container.downloadHttpClient }
         DownloadDepsHolder.appSettingsProvider = { container.appSettings }
         DownloadDepsHolder.databaseProvider = { container.database }
+
+        appScope.launch {
+            container.downloadFacade.reconcileOnProcessStart()
+        }
 
         PlayerDepsHolder.httpClientProvider = { container.httpClient }
         PlayerDepsHolder.headersProvider = { container.repository.getRequestHeaders() }

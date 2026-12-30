@@ -2,12 +2,6 @@ package com.rezkamodern.data.download
 
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
-import androidx.work.BackoffPolicy
-import androidx.work.Constraints
-import androidx.work.Data
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.rezkamodern.data.local.AppDatabase
 import com.rezkamodern.data.local.entity.DownloadEntity
@@ -22,7 +16,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import java.util.concurrent.TimeUnit
 
 class DownloadManagerFacade(
     private val context: Context,
@@ -32,8 +25,6 @@ class DownloadManagerFacade(
     private val downloadDao = database.downloadDao()
     private val watchProgressDao = database.watchProgressDao()
     private val searchHistoryDao = database.searchHistoryDao()
-    private val workManager: WorkManager
-        get() = WorkManager.getInstance(context)
 
     val downloadsFlow: Flow<List<DownloadTaskInfo>> =
         downloadDao.observeAll().map { entities -> entities.map { it.toDomain() } }
@@ -47,14 +38,22 @@ class DownloadManagerFacade(
     fun observeCompletedForFilm(filmId: Int): Flow<List<DownloadTaskInfo>> =
         downloadDao.observeCompletedForFilm(filmId).map { entities -> entities.map { it.toDomain() } }
 
+    suspend fun reconcileOnProcessStart() = withContext(Dispatchers.IO) {
+        runCatching { WorkManager.getInstance(context).cancelAllWork() }
+        if (!DownloadForegroundService.isRunning) {
+            runCatching {
+                downloadDao.pauseAllStaleActive("Нажмите ▶ чтобы продолжить")
+            }
+        }
+    }
+
     suspend fun enqueue(request: DownloadRequest): String = enqueueBatch(listOf(request)).first()
 
     suspend fun enqueueBatch(requests: List<DownloadRequest>): List<String> = withContext(Dispatchers.IO) {
         if (requests.isEmpty()) return@withContext emptyList()
-        val settings = appSettings.getCurrent()
-        val wifiOnly = settings.wifiOnlyDownloads
         val now = System.currentTimeMillis()
         val ids = mutableListOf<String>()
+        var shouldStartService = false
 
         for ((index, request) in requests.withIndex()) {
             val taskId = buildTaskId(request)
@@ -71,6 +70,7 @@ class DownloadManagerFacade(
                 existing.streamUrl == request.streamUrl &&
                 (existing.status == DownloadStatus.QUEUED.name || existing.status == DownloadStatus.DOWNLOADING.name)
             ) {
+                shouldStartService = true
                 continue
             }
 
@@ -118,7 +118,10 @@ class DownloadManagerFacade(
                 createdAt = now + index
             )
             downloadDao.upsert(entity)
-            scheduleWork(taskId, wifiOnly)
+            shouldStartService = true
+        }
+        if (shouldStartService) {
+            DownloadForegroundService.start(context)
         }
         ids
     }
@@ -132,7 +135,7 @@ class DownloadManagerFacade(
             speedBytesPerSec = 0L,
             errorMessage = null
         )
-        workManager.cancelUniqueWork(uniqueWorkName(taskId))
+        DownloadForegroundService.pauseTask(context, taskId)
         runCatching {
             NotificationManagerCompat.from(context).cancel(DownloadWorker.notificationIdFor(taskId))
         }
@@ -141,14 +144,13 @@ class DownloadManagerFacade(
     suspend fun resume(taskId: String) = withContext(Dispatchers.IO) {
         val existing = downloadDao.getById(taskId) ?: return@withContext
         if (existing.status == DownloadStatus.COMPLETED.name) return@withContext
-        val wifiOnly = appSettings.getCurrent().wifiOnlyDownloads
         downloadDao.updateStatusAndSpeed(
             id = taskId,
             status = DownloadStatus.QUEUED.name,
             speedBytesPerSec = 0L,
             errorMessage = null
         )
-        scheduleWork(taskId, wifiOnly)
+        DownloadForegroundService.start(context)
     }
 
     suspend fun retry(taskId: String) {
@@ -163,9 +165,10 @@ class DownloadManagerFacade(
             speedBytesPerSec = 0L,
             errorMessage = null
         )
-        workManager.cancelUniqueWork(uniqueWorkName(taskId))
+        DownloadForegroundService.cancelTask(context, taskId)
         runCatching {
             NotificationManagerCompat.from(context).cancel(DownloadWorker.notificationIdFor(taskId))
+            NotificationManagerCompat.from(context).cancel(DownloadForegroundService.notificationIdFor(taskId))
         }
         DownloadStorageHelper.cleanupTaskTempDir(context, taskId)
         if (existing != null) {
@@ -220,31 +223,6 @@ class DownloadManagerFacade(
                 }
             }
     }
-
-    private fun scheduleWork(taskId: String, wifiOnly: Boolean) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
-            .build()
-
-        val inputData = Data.Builder()
-            .putString(DownloadWorker.KEY_TASK_ID, taskId)
-            .build()
-
-        val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setConstraints(constraints)
-            .setInputData(inputData)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.SECONDS)
-            .addTag(uniqueWorkName(taskId))
-            .build()
-
-        workManager.enqueueUniqueWork(
-            uniqueWorkName(taskId),
-            ExistingWorkPolicy.REPLACE,
-            request
-        )
-    }
-
-    private fun uniqueWorkName(taskId: String): String = "download_$taskId"
 
     private fun buildTaskId(request: DownloadRequest): String {
         val voice = FilenameSanitizer.sanitizeComponent(request.voiceId, maxLength = 20).ifEmpty { "default" }

@@ -7,22 +7,32 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Search
@@ -30,6 +40,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -41,12 +52,16 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
@@ -63,6 +78,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.rezkamodern.di.AppContainer
 import com.rezkamodern.domain.model.DownloadStatus
+import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.VideoStream
 import com.rezkamodern.ui.screens.detail.FilmDetailScreen
 import com.rezkamodern.ui.screens.downloads.DownloadsScreen
@@ -179,6 +195,72 @@ internal fun formatSpeedRu(bytesPerSec: Long): String {
     }
 }
 
+internal fun formatEtaRu(remainingBytes: Long, speedBytesPerSec: Long): String {
+    if (remainingBytes <= 0L || speedBytesPerSec <= 0L) return ""
+    val sec = (remainingBytes / speedBytesPerSec).coerceAtLeast(1L)
+    return when {
+        sec < 60L -> "~$sec с"
+        sec < 3600L -> "~${(sec + 30L) / 60L} мин"
+        else -> {
+            val h = sec / 3600L
+            val m = ((sec % 3600L) + 30L) / 60L
+            "~$h ч $m мин"
+        }
+    }
+}
+
+internal fun formatDownloadStatusSummary(task: DownloadTaskInfo): String {
+    return when (task.status) {
+        DownloadStatus.QUEUED -> {
+            if (task.downloadedBytes > 0L && task.totalBytes > 0L) {
+                val pct = ((task.downloadedBytes * 100L) / task.totalBytes).toInt().coerceIn(0, 100)
+                "В очереди • $pct% • ${formatBytesRu(task.downloadedBytes)} / ${formatBytesRu(task.totalBytes)}"
+            } else {
+                "В очереди"
+            }
+        }
+        DownloadStatus.DOWNLOADING -> {
+            when {
+                task.downloadedBytes <= 0L && task.totalBytes <= 0L -> "Подключение к серверу..."
+                task.totalBytes > 0L && task.downloadedBytes >= task.totalBytes -> "Сохранение..."
+                else -> {
+                    val parts = mutableListOf<String>()
+                    if (task.totalBytes > 0L) {
+                        val pct = ((task.downloadedBytes * 100L) / task.totalBytes).toInt().coerceIn(0, 100)
+                        parts.add("$pct%")
+                        parts.add("${formatBytesRu(task.downloadedBytes)} / ${formatBytesRu(task.totalBytes)}")
+                    } else {
+                        parts.add(formatBytesRu(task.downloadedBytes))
+                    }
+                    val speed = formatSpeedRu(task.speedBytesPerSec)
+                    if (speed.isNotBlank()) {
+                        parts.add(speed)
+                        if (task.totalBytes > task.downloadedBytes) {
+                            val eta = formatEtaRu(task.totalBytes - task.downloadedBytes, task.speedBytesPerSec)
+                            if (eta.isNotBlank()) parts.add(eta)
+                        }
+                    }
+                    parts.joinToString(" • ")
+                }
+            }
+        }
+        DownloadStatus.PAUSED -> {
+            val base = if (task.totalBytes > 0L) {
+                val pct = ((task.downloadedBytes * 100L) / task.totalBytes).toInt().coerceIn(0, 100)
+                "Пауза • $pct% (${formatBytesRu(task.downloadedBytes)} / ${formatBytesRu(task.totalBytes)})"
+            } else if (task.downloadedBytes > 0L) {
+                "Пауза • ${formatBytesRu(task.downloadedBytes)}"
+            } else {
+                "Пауза"
+            }
+            base
+        }
+        DownloadStatus.FAILED -> "Ошибка"
+        DownloadStatus.COMPLETED -> "Скачано • ${formatBytesRu(task.totalBytes.coerceAtLeast(task.downloadedBytes))}"
+        DownloadStatus.CANCELED -> "Отменено"
+    }
+}
+
 internal fun pickPreferredStream(
     streams: List<VideoStream>,
     preferredQuality: String
@@ -215,7 +297,11 @@ internal fun <VM : ViewModel> singleViewModelFactory(
 }
 
 @Composable
-fun RezkaNavHost(container: AppContainer) {
+fun RezkaNavHost(
+    container: AppContainer,
+    pendingRoute: String? = null,
+    onPendingRouteConsumed: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
@@ -224,9 +310,13 @@ fun RezkaNavHost(container: AppContainer) {
     val downloads by container.downloadFacade.downloadsFlow.collectAsStateWithLifecycle(
         initialValue = emptyList()
     )
-    val activeDownloadCount = downloads.count {
+    val activeDownloads = downloads.filter {
         it.status == DownloadStatus.QUEUED || it.status == DownloadStatus.DOWNLOADING
     }
+    val primaryActive = activeDownloads.firstOrNull { it.status == DownloadStatus.DOWNLOADING }
+        ?: activeDownloads.firstOrNull()
+    val activeDownloadCount = activeDownloads.size
+    val showMiniBar = currentRoute != NavRoutes.DOWNLOADS && primaryActive != null
 
     val isTopLevelRoute = topLevelDestinations.any { it.route == currentRoute }
     val screenWidthDp = LocalConfiguration.current.screenWidthDp
@@ -242,6 +332,10 @@ fun RezkaNavHost(container: AppContainer) {
         }
     }
 
+    val openDownloads: () -> Unit = {
+        navigateTopLevel(NavRoutes.DOWNLOADS)
+    }
+
     val openDetail: (String) -> Unit = { url ->
         if (url.isNotBlank()) {
             navController.navigate(NavRoutes.detail(url))
@@ -251,6 +345,15 @@ fun RezkaNavHost(container: AppContainer) {
     val openSettings: () -> Unit = {
         navController.navigate(NavRoutes.SETTINGS) {
             launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(pendingRoute) {
+        if (pendingRoute == NavRoutes.DOWNLOADS) {
+            openDownloads()
+            onPendingRouteConsumed()
+        } else if (!pendingRoute.isNullOrBlank()) {
+            onPendingRouteConsumed()
         }
     }
 
@@ -270,15 +373,26 @@ fun RezkaNavHost(container: AppContainer) {
                 )
                 VerticalDivider(color = RezkaUiPalette.Border, thickness = 1.dp)
             }
-            Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                RezkaNavGraph(
-                    navController = navController,
-                    container = container,
-                    bottomBarShown = false,
-                    onOpenDetail = openDetail,
-                    onOpenSettings = openSettings,
-                    onBack = { navController.popBackStack() }
-                )
+            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    RezkaNavGraph(
+                        navController = navController,
+                        container = container,
+                        bottomBarShown = false,
+                        onOpenDetail = openDetail,
+                        onOpenDownloads = openDownloads,
+                        onOpenSettings = openSettings,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+                if (showMiniBar && primaryActive != null) {
+                    ActiveDownloadMiniBar(
+                        task = primaryActive,
+                        extraCount = (activeDownloadCount - 1).coerceAtLeast(0),
+                        addNavBarInset = true,
+                        onClick = openDownloads
+                    )
+                }
             }
         }
     } else {
@@ -287,14 +401,26 @@ fun RezkaNavHost(container: AppContainer) {
             containerColor = RezkaUiPalette.Background,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
-                if (isTopLevelRoute) {
-                    RezkaBottomBar(
-                        destinations = topLevelDestinations,
-                        currentDestinationRoute = currentDestination?.hierarchy?.mapNotNull { it.route }?.toSet()
-                            ?: emptySet(),
-                        activeDownloadCount = activeDownloadCount,
-                        onNavigate = navigateTopLevel
-                    )
+                if (showMiniBar || isTopLevelRoute) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (showMiniBar && primaryActive != null) {
+                            ActiveDownloadMiniBar(
+                                task = primaryActive,
+                                extraCount = (activeDownloadCount - 1).coerceAtLeast(0),
+                                addNavBarInset = !isTopLevelRoute,
+                                onClick = openDownloads
+                            )
+                        }
+                        if (isTopLevelRoute) {
+                            RezkaBottomBar(
+                                destinations = topLevelDestinations,
+                                currentDestinationRoute = currentDestination?.hierarchy?.mapNotNull { it.route }?.toSet()
+                                    ?: emptySet(),
+                                activeDownloadCount = activeDownloadCount,
+                                onNavigate = navigateTopLevel
+                            )
+                        }
+                    }
                 }
             }
         ) { innerPadding ->
@@ -308,8 +434,111 @@ fun RezkaNavHost(container: AppContainer) {
                     container = container,
                     bottomBarShown = isTopLevelRoute,
                     onOpenDetail = openDetail,
+                    onOpenDownloads = openDownloads,
                     onOpenSettings = openSettings,
                     onBack = { navController.popBackStack() }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveDownloadMiniBar(
+    task: DownloadTaskInfo,
+    extraCount: Int,
+    addNavBarInset: Boolean,
+    onClick: () -> Unit
+) {
+    val progress = if (task.totalBytes > 0L) {
+        (task.downloadedBytes.toFloat() / task.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else null
+
+    val title = buildString {
+        append(task.filmTitle)
+        if (!task.season.isNullOrBlank() && !task.episode.isNullOrBlank()) {
+            append(" • S${task.season} E${task.episode}")
+        }
+        if (extraCount > 0) {
+            append(" (+$extraCount)")
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(RezkaUiPalette.Elevated)
+            .then(if (addNavBarInset) Modifier.navigationBarsPadding() else Modifier)
+            .clickable(onClick = onClick)
+    ) {
+        if (progress != null) {
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                color = RezkaUiPalette.Accent,
+                trackColor = RezkaUiPalette.Border
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp),
+                color = RezkaUiPalette.Accent,
+                trackColor = RezkaUiPalette.Border
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Download,
+                contentDescription = null,
+                tint = RezkaUiPalette.Accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = RezkaUiPalette.TextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = formatDownloadStatusSummary(task),
+                    color = RezkaUiPalette.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RezkaUiPalette.Accent.copy(alpha = 0.16f))
+                    .border(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Загрузки",
+                    color = RezkaUiPalette.TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
@@ -451,6 +680,7 @@ private fun RezkaNavGraph(
     container: AppContainer,
     bottomBarShown: Boolean,
     onOpenDetail: (String) -> Unit,
+    onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -504,6 +734,7 @@ private fun RezkaNavGraph(
                 container = container,
                 onBack = onBack,
                 onFilmClick = onOpenDetail,
+                onOpenDownloads = onOpenDownloads,
                 onOpenSettings = onOpenSettings
             )
         }
