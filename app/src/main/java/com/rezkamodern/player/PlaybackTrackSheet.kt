@@ -1,8 +1,11 @@
 package com.rezkamodern.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -23,13 +26,17 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,24 +45,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rezkamodern.domain.model.OfflineEpisodeRef
+import com.rezkamodern.domain.model.SeasonItem
+import com.rezkamodern.domain.model.SubtitleStyleSettings
 import com.rezkamodern.domain.model.SubtitleTrack
 import com.rezkamodern.domain.model.VideoStream
+import com.rezkamodern.domain.model.VoiceItem
+import com.rezkamodern.ui.theme.RezkaColors
+import kotlin.math.abs
 
 enum class TrackSheetTab(val title: String) {
     QUALITY("Качество"),
+    VOICES("Озвучка"),
+    EPISODES("Серии"),
     SUBTITLES("Субтитры"),
-    SPEED("Скорость")
+    SPEED("Скорость"),
+    SLEEP("Сон")
 }
 
-private val SheetBackground = Color(0xFF171A21)
-private val SheetElevated = Color(0xFF202530)
-private val SheetBorder = Color(0xFF2A303D)
-private val AccentRed = Color(0xFFE53935)
-private val GoldPremium = Color(0xFFF5B400)
-private val TextPrimary = Color(0xFFF5F6FA)
-private val TextSecondary = Color(0xFF9CA3B4)
-
 private val SPEED_OPTIONS = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+private val SUBTITLE_SCALE_OPTIONS = listOf(
+    0.8f to "80%",
+    1.0f to "100%",
+    1.2f to "120%",
+    1.4f to "140%"
+)
+private val SUBTITLE_BG_OPACITY_OPTIONS = listOf(
+    0.0f to "0%",
+    0.5f to "50%",
+    0.7f to "70%",
+    0.95f to "95%"
+)
 
 fun formatPlaybackSpeed(speed: Float): String {
     return when {
@@ -78,20 +98,71 @@ fun PlaybackTrackSheet(
     qualities: List<VideoStream>,
     currentQuality: String,
     onSelectQuality: (VideoStream) -> Unit,
+    voices: List<VoiceItem>,
+    currentVoiceId: String,
+    currentVoiceCamrip: String,
+    currentVoiceAds: String,
+    currentVoiceDirector: String,
+    onSelectVoice: (VoiceItem) -> Unit,
+    seasons: List<SeasonItem>,
+    currentSeason: String?,
+    currentEpisode: String?,
+    onSelectOnlineEpisode: (seasonId: String, episodeId: String) -> Unit,
+    isLocalFile: Boolean,
+    offlinePlaylist: List<OfflineEpisodeRef>,
+    currentOfflineTaskId: String?,
+    onSelectOfflineEpisode: (OfflineEpisodeRef) -> Unit,
     subtitles: List<SubtitleTrack>,
     selectedSubtitleUrl: String?,
     onSelectSubtitle: (SubtitleTrack?) -> Unit,
+    subtitleStyle: SubtitleStyleSettings,
+    onUpdateSubtitleStyle: (textScale: Float, bgOpacity: Float) -> Unit,
     playbackSpeed: Float,
     onSelectSpeed: (Float) -> Unit,
+    sleepTimerMode: SleepTimerMode,
+    sleepTimerRemainingSec: Int?,
+    onSelectSleepTimer: (SleepTimerMode) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val showVoices = !isLocalFile && voices.isNotEmpty()
+    val showEpisodes = (!isLocalFile && seasons.isNotEmpty()) ||
+        (isLocalFile && offlinePlaylist.size >= 2)
+
+    val availableTabs = remember(showVoices, showEpisodes) {
+        buildList {
+            add(TrackSheetTab.QUALITY)
+            if (showVoices) add(TrackSheetTab.VOICES)
+            if (showEpisodes) add(TrackSheetTab.EPISODES)
+            add(TrackSheetTab.SUBTITLES)
+            add(TrackSheetTab.SPEED)
+            add(TrackSheetTab.SLEEP)
+        }
+    }
+
+    val safeIndex = availableTabs.indexOf(selectedTab).coerceAtLeast(0)
+    val activeTab = availableTabs[safeIndex]
+
+    var selectedSeasonId by remember(seasons, currentSeason) {
+        mutableStateOf(
+            seasons.firstOrNull { it.seasonId == currentSeason }?.seasonId
+                ?: seasons.firstOrNull()?.seasonId
+        )
+    }
+
+    val sheetBg = RezkaColors.Surface
+    val sheetBorder = RezkaColors.Border
+    val accent = RezkaColors.AccentRed
+    val gold = RezkaColors.Gold
+    val textPrimary = RezkaColors.TextPrimary
+    val textSecondary = RezkaColors.TextSecondary
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = SheetBackground,
-        contentColor = TextPrimary,
+        containerColor = sheetBg,
+        contentColor = textPrimary,
         scrimColor = Color.Black.copy(alpha = 0.6f)
     ) {
         Column(
@@ -100,30 +171,34 @@ fun PlaybackTrackSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp)
         ) {
-            TabRow(
-                selectedTabIndex = selectedTab.ordinal,
-                containerColor = SheetBackground,
-                contentColor = TextPrimary,
-                divider = { HorizontalDivider(color = SheetBorder, thickness = 1.dp) },
+            ScrollableTabRow(
+                selectedTabIndex = safeIndex,
+                containerColor = sheetBg,
+                contentColor = textPrimary,
+                edgePadding = 12.dp,
+                divider = { HorizontalDivider(color = sheetBorder, thickness = 1.dp) },
                 indicator = { tabPositions ->
-                    TabRowDefaults.SecondaryIndicator(
-                        modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab.ordinal]),
-                        height = 2.5.dp,
-                        color = AccentRed
-                    )
+                    if (safeIndex in tabPositions.indices) {
+                        TabRowDefaults.SecondaryIndicator(
+                            modifier = Modifier.tabIndicatorOffset(tabPositions[safeIndex]),
+                            height = 2.5.dp,
+                            color = accent
+                        )
+                    }
                 }
             ) {
-                TrackSheetTab.entries.forEach { tab ->
-                    val selected = tab == selectedTab
+                availableTabs.forEach { tab ->
+                    val selected = tab == activeTab
                     Tab(
                         selected = selected,
                         onClick = { onSelectTab(tab) },
                         text = {
                             Text(
                                 text = tab.title,
-                                color = if (selected) TextPrimary else TextSecondary,
+                                color = if (selected) textPrimary else textSecondary,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                fontSize = 14.sp
+                                fontSize = 14.sp,
+                                maxLines = 1
                             )
                         }
                     )
@@ -133,17 +208,17 @@ fun PlaybackTrackSheet(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 260.dp)
+                    .heightIn(max = 320.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                when (selectedTab) {
+                when (activeTab) {
                     TrackSheetTab.QUALITY -> {
                         if (qualities.isEmpty()) {
                             SheetOptionRow(
                                 label = currentQuality.ifBlank { "Исходное качество" },
-                                badge = "Текущее",
+                                badge = if (isLocalFile) "Офлайн" else "Текущее",
                                 selected = true,
                                 enabled = true,
                                 onClick = onDismiss
@@ -161,12 +236,106 @@ fun PlaybackTrackSheet(
                                 SheetOptionRow(
                                     label = stream.quality,
                                     badge = badge,
-                                    badgeColor = if (stream.isPremiumLocked) GoldPremium else TextSecondary,
+                                    badgeColor = if (stream.isPremiumLocked) gold else textSecondary,
                                     locked = stream.isPremiumLocked && !playable,
                                     selected = stream.quality.equals(currentQuality, ignoreCase = true),
                                     enabled = playable,
                                     onClick = {
                                         onSelectQuality(stream)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    TrackSheetTab.VOICES -> {
+                        voices.forEach { voice ->
+                            val isSelected = voice.id == currentVoiceId &&
+                                voice.isCamrip == currentVoiceCamrip &&
+                                voice.isAds == currentVoiceAds &&
+                                voice.isDirector == currentVoiceDirector
+                            val badge = when {
+                                voice.isPremium -> "Premium"
+                                voice.isDirector == "1" -> "Режисс."
+                                voice.isAds == "1" -> "ADS"
+                                voice.isCamrip == "1" -> "CAM"
+                                else -> null
+                            }
+                            SheetOptionRow(
+                                label = voice.name.ifBlank { "Озвучка #${voice.id}" },
+                                badge = badge,
+                                badgeColor = if (voice.isPremium) gold else textSecondary,
+                                selected = isSelected,
+                                enabled = true,
+                                onClick = {
+                                    onSelectVoice(voice)
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
+
+                    TrackSheetTab.EPISODES -> {
+                        if (isLocalFile) {
+                            offlinePlaylist.forEachIndexed { index, ref ->
+                                val label = when {
+                                    !ref.season.isNullOrBlank() && !ref.episode.isNullOrBlank() ->
+                                        "Сезон ${ref.season} • Серия ${ref.episode}"
+                                    !ref.episode.isNullOrBlank() ->
+                                        "Серия ${ref.episode}"
+                                    else ->
+                                        "Файл ${index + 1}"
+                                }
+                                val isSelected = if (!currentOfflineTaskId.isNullOrBlank()) {
+                                    ref.taskId == currentOfflineTaskId
+                                } else {
+                                    ref.season == currentSeason && ref.episode == currentEpisode
+                                }
+                                SheetOptionRow(
+                                    label = label,
+                                    badge = ref.quality.ifBlank { "Офлайн" },
+                                    selected = isSelected,
+                                    enabled = true,
+                                    onClick = {
+                                        onSelectOfflineEpisode(ref)
+                                        onDismiss()
+                                    }
+                                )
+                            }
+                        } else {
+                            if (seasons.size > 1) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    seasons.forEach { season ->
+                                        val isCurrentChip = season.seasonId == selectedSeasonId
+                                        SelectableChip(
+                                            label = season.title.ifBlank { "Сезон ${season.seasonId}" },
+                                            selected = isCurrentChip,
+                                            onClick = { selectedSeasonId = season.seasonId }
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
+                            val activeSeason = seasons.firstOrNull { it.seasonId == selectedSeasonId }
+                                ?: seasons.firstOrNull()
+                            activeSeason?.episodes?.forEach { ep ->
+                                val isSelected = ep.seasonId == currentSeason && ep.episodeId == currentEpisode
+                                val label = ep.title.ifBlank { "Серия ${ep.episodeId}" }
+                                val badge = if (isSelected) "Сейчас" else null
+                                SheetOptionRow(
+                                    label = label,
+                                    badge = badge,
+                                    badgeColor = accent,
+                                    selected = isSelected,
+                                    enabled = true,
+                                    onClick = {
+                                        onSelectOnlineEpisode(ep.seasonId, ep.episodeId)
                                         onDismiss()
                                     }
                                 )
@@ -188,9 +357,9 @@ fun PlaybackTrackSheet(
                         if (subtitles.isEmpty()) {
                             Text(
                                 text = "Субтитры для этого потока недоступны",
-                                color = TextSecondary,
+                                color = textSecondary,
                                 fontSize = 13.sp,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         } else {
                             subtitles.forEach { track ->
@@ -210,11 +379,93 @@ fun PlaybackTrackSheet(
                                 )
                             }
                         }
+
+                        HorizontalDivider(
+                            color = sheetBorder,
+                            thickness = 1.dp,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+
+                        Text(
+                            text = "Размер шрифта",
+                            color = textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SUBTITLE_SCALE_OPTIONS.forEach { (scale, label) ->
+                                SelectableChip(
+                                    label = label,
+                                    selected = abs(subtitleStyle.textScale - scale) < 0.05f,
+                                    onClick = {
+                                        onUpdateSubtitleStyle(scale, subtitleStyle.bgOpacity)
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Прозрачность фона",
+                            color = textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SUBTITLE_BG_OPACITY_OPTIONS.forEach { (opacity, label) ->
+                                SelectableChip(
+                                    label = label,
+                                    selected = abs(subtitleStyle.bgOpacity - opacity) < 0.05f,
+                                    onClick = {
+                                        onUpdateSubtitleStyle(subtitleStyle.textScale, opacity)
+                                    }
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .border(1.dp, sheetBorder, RoundedCornerShape(10.dp))
+                                .padding(vertical = 10.dp, horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Пример субтитров",
+                                color = Color.White,
+                                fontSize = (14f * subtitleStyle.textScale.coerceIn(0.7f, 1.6f)).sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(
+                                        Color(
+                                            red = 14f / 255f,
+                                            green = 16f / 255f,
+                                            blue = 21f / 255f,
+                                            alpha = subtitleStyle.bgOpacity.coerceIn(0f, 1f)
+                                        )
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
                     TrackSheetTab.SPEED -> {
                         SPEED_OPTIONS.forEach { option ->
-                            val isSelected = kotlin.math.abs(playbackSpeed - option) < 0.01f
+                            val isSelected = abs(playbackSpeed - option) < 0.01f
                             SheetOptionRow(
                                 label = formatPlaybackSpeed(option),
                                 badge = if (option == 1.0f) "Обычная" else null,
@@ -222,6 +473,30 @@ fun PlaybackTrackSheet(
                                 enabled = true,
                                 onClick = {
                                     onSelectSpeed(option)
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
+
+                    TrackSheetTab.SLEEP -> {
+                        SleepTimerMode.entries.forEach { mode ->
+                            val isSelected = mode == sleepTimerMode
+                            val badge = if (isSelected && sleepTimerRemainingSec != null) {
+                                formatTimeMs(sleepTimerRemainingSec * 1_000L)
+                            } else if (isSelected && mode == SleepTimerMode.END_OF_EPISODE) {
+                                "Активен"
+                            } else {
+                                null
+                            }
+                            SheetOptionRow(
+                                label = mode.label,
+                                badge = badge,
+                                badgeColor = accent,
+                                selected = isSelected,
+                                enabled = true,
+                                onClick = {
+                                    onSelectSleepTimer(mode)
                                     onDismiss()
                                 }
                             )
@@ -235,16 +510,45 @@ fun PlaybackTrackSheet(
 }
 
 @Composable
+private fun SelectableChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = RezkaColors.AccentRed
+    val bg = if (selected) accent.copy(alpha = 0.22f) else RezkaColors.SurfaceElevated
+    val border = if (selected) accent.copy(alpha = 0.8f) else RezkaColors.Border
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) RezkaColors.TextPrimary else RezkaColors.TextSecondary,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun SheetOptionRow(
     label: String,
     badge: String?,
     selected: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
-    badgeColor: Color = TextSecondary,
+    badgeColor: Color = RezkaColors.TextSecondary,
     locked: Boolean = false
 ) {
-    val bgColor = if (selected) AccentRed.copy(alpha = 0.16f) else SheetElevated
+    val accent = RezkaColors.AccentRed
+    val bgColor = if (selected) accent.copy(alpha = 0.16f) else RezkaColors.SurfaceElevated
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -257,7 +561,7 @@ private fun SheetOptionRow(
     ) {
         Text(
             text = label,
-            color = if (selected) TextPrimary else TextPrimary.copy(alpha = 0.9f),
+            color = if (selected) RezkaColors.TextPrimary else RezkaColors.TextPrimary.copy(alpha = 0.9f),
             fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             modifier = Modifier.weight(1f)
@@ -279,14 +583,14 @@ private fun SheetOptionRow(
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = "Недоступно",
-                tint = GoldPremium,
+                tint = RezkaColors.Gold,
                 modifier = Modifier.size(18.dp)
             )
         } else if (selected) {
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = "Выбрано",
-                tint = AccentRed,
+                tint = accent,
                 modifier = Modifier.size(20.dp)
             )
         }

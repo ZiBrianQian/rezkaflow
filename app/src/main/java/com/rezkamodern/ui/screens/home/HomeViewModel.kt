@@ -3,6 +3,7 @@ package com.rezkamodern.ui.screens.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rezkamodern.data.download.DownloadManagerFacade
+import com.rezkamodern.data.network.MirrorManager
 import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.data.repository.RezkaRepository
 import com.rezkamodern.domain.model.CatalogSort
@@ -11,11 +12,19 @@ import com.rezkamodern.domain.model.DownloadStatus
 import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.FilmType
+import com.rezkamodern.domain.model.SeasonItem
+import com.rezkamodern.domain.model.VoiceItem
 import com.rezkamodern.domain.model.WatchProgressInfo
+import com.rezkamodern.player.PlayerLaunchArgs
+import com.rezkamodern.ui.navigation.pickPreferredStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -23,6 +32,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+sealed interface HomeEvent {
+    data class OpenPlayer(val args: PlayerLaunchArgs) : HomeEvent
+    data class OpenFilmFallback(val filmUrl: String) : HomeEvent
+    data class ShowMessage(val message: String) : HomeEvent
+}
 
 data class HomeUiState(
     val selectedType: FilmType = FilmType.ALL,
@@ -39,7 +54,9 @@ data class HomeUiState(
     val categoriesCatalog: CategoriesCatalog? = null,
     val isCategoriesLoading: Boolean = false,
     val categoriesError: String? = null,
-    val activeMirror: String = ""
+    val activeMirror: String = "",
+    val quickResumingKey: String? = null,
+    val isSwitchingMirror: Boolean = false
 )
 
 class HomeViewModel(
@@ -51,6 +68,9 @@ class HomeViewModel(
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
+    private val _events = MutableSharedFlow<HomeEvent>(extraBufferCapacity = 4)
+    val events: SharedFlow<HomeEvent> = _events.asSharedFlow()
+
     val watchHistory: StateFlow<List<WatchProgressInfo>> = downloadFacade.watchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -59,6 +79,7 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var catalogJob: Job? = null
+    private var quickResumeJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -66,7 +87,7 @@ class HomeViewModel(
             _uiState.update { it.copy(activeMirror = initialMirror) }
             loadCatalog(reset = true, isRefresh = false)
         }
-        // Automatically reload catalog if the user switches mirror in Settings.
+        // Automatically reload catalog if the user switches mirror in Settings or via auto-switch.
         viewModelScope.launch {
             appSettings.settingsFlow
                 .map { it.mirrorUrl }
@@ -140,6 +161,151 @@ class HomeViewModel(
         loadCatalog(reset = true, isRefresh = false)
     }
 
+    fun autoSwitchMirror() {
+        if (_uiState.value.isSwitchingMirror) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSwitchingMirror = true) }
+            try {
+                val currentMirror = MirrorManager.normalizeUrl(appSettings.getCurrent().mirrorUrl)
+                val best = repository.findBestWorkingMirror()
+                if (best != null) {
+                    val normalizedBest = MirrorManager.normalizeUrl(best.url)
+                    val displayHost = normalizedBest
+                        .removePrefix("https://")
+                        .removePrefix("http://")
+                        .trimEnd('/')
+                    if (normalizedBest.equals(currentMirror, ignoreCase = true)) {
+                        _events.emit(
+                            HomeEvent.ShowMessage("Зеркало $displayHost доступно (${best.latencyMs} мс), обновляем каталог")
+                        )
+                        loadCatalog(reset = true, isRefresh = false)
+                    } else {
+                        appSettings.setMirrorUrl(normalizedBest)
+                        _events.emit(
+                            HomeEvent.ShowMessage("Переключено на $displayHost (${best.latencyMs} мс)")
+                        )
+                    }
+                } else {
+                    _events.emit(
+                        HomeEvent.ShowMessage("Не удалось найти рабочее зеркало. Проверьте сеть или настройки.")
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.emit(HomeEvent.ShowMessage("Ошибка при проверке зеркал"))
+            } finally {
+                _uiState.update { it.copy(isSwitchingMirror = false) }
+            }
+        }
+    }
+
+    fun resolveQuickResume(progress: WatchProgressInfo) {
+        if (_uiState.value.quickResumingKey == progress.key) return
+        quickResumeJob?.cancel()
+        quickResumeJob = viewModelScope.launch {
+            _uiState.update { it.copy(quickResumingKey = progress.key) }
+            try {
+                val settings = appSettings.getCurrent()
+                val details = repository.getFilmDetails(progress.filmUrl).getOrNull()
+                val voiceItem = details?.voices?.firstOrNull { it.id == progress.voiceId }
+                    ?: if (progress.voiceId.isNotBlank()) {
+                        VoiceItem(id = progress.voiceId, name = progress.voiceName)
+                    } else {
+                        details?.voices?.firstOrNull { it.isActive } ?: details?.voices?.firstOrNull()
+                    }
+
+                if (voiceItem == null) {
+                    _events.emit(HomeEvent.OpenFilmFallback(progress.filmUrl))
+                    return@launch
+                }
+
+                val isEpisode = !progress.season.isNullOrBlank() && !progress.episode.isNullOrBlank()
+                val bundleResult = if (isEpisode) {
+                    repository.getEpisodeStreams(
+                        filmId = progress.filmId,
+                        voice = voiceItem,
+                        season = progress.season.orEmpty(),
+                        episode = progress.episode.orEmpty()
+                    )
+                } else {
+                    repository.getMovieStreams(
+                        filmId = progress.filmId,
+                        voice = voiceItem
+                    )
+                }
+
+                val bundle = bundleResult.getOrNull()
+                val chosenStream = bundle?.let {
+                    pickPreferredStream(it.streams, settings.preferredQuality)
+                }
+                val playUrl = chosenStream?.bestPlayUrl
+
+                if (bundle == null || chosenStream == null || playUrl.isNullOrBlank()) {
+                    _events.emit(HomeEvent.OpenFilmFallback(progress.filmUrl))
+                    return@launch
+                }
+
+                val seasons: List<SeasonItem> = if (isEpisode) {
+                    when {
+                        details != null &&
+                            voiceItem.id == details.lastVoiceId &&
+                            details.defaultSeasons.isNotEmpty() -> details.defaultSeasons
+                        else -> repository.getSeasons(progress.filmId, voiceItem).getOrNull()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: details?.defaultSeasons.orEmpty()
+                    }
+                } else {
+                    emptyList()
+                }
+                val (nextSeason, nextEpisode) = if (isEpisode) {
+                    findNextEpisode(seasons, progress.season, progress.episode)
+                } else {
+                    null to null
+                }
+
+                val args = PlayerLaunchArgs(
+                    filmId = progress.filmId,
+                    filmUrl = progress.filmUrl,
+                    filmTitle = details?.title?.ifBlank { progress.filmTitle } ?: progress.filmTitle,
+                    posterUrl = details?.posterUrl?.ifBlank { progress.posterUrl } ?: progress.posterUrl,
+                    voiceId = voiceItem.id,
+                    voiceName = voiceItem.name.ifBlank { progress.voiceName },
+                    season = progress.season,
+                    episode = progress.episode,
+                    quality = chosenStream.quality,
+                    streamUrl = playUrl,
+                    isHls = playUrl.contains(".m3u8", ignoreCase = true) || chosenStream.mp4Url == null,
+                    isLocalFile = false,
+                    startPositionMs = progress.positionMs,
+                    qualities = bundle.streams.filter { !it.isPremiumLocked }.ifEmpty { bundle.streams },
+                    subtitles = bundle.subtitles,
+                    nextSeason = nextSeason,
+                    nextEpisode = nextEpisode,
+                    voiceCamrip = voiceItem.isCamrip,
+                    voiceAds = voiceItem.isAds,
+                    voiceDirector = voiceItem.isDirector,
+                    voices = details?.voices.orEmpty(),
+                    seasons = seasons,
+                    thumbnailsUrl = bundle.thumbnailsUrl ?: details?.defaultThumbnailsUrl
+                )
+                _events.emit(HomeEvent.OpenPlayer(args))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _events.emit(HomeEvent.OpenFilmFallback(progress.filmUrl))
+            } finally {
+                _uiState.update { current ->
+                    if (current.quickResumingKey == progress.key) {
+                        current.copy(quickResumingKey = null)
+                    } else {
+                        current
+                    }
+                }
+            }
+        }
+    }
+
     fun loadMore() {
         val state = _uiState.value
         if (state.isInitialLoading || state.isRefreshing || state.isLoadingMore || !state.hasMore) return
@@ -211,19 +377,20 @@ class HomeViewModel(
             result.fold(
                 onSuccess = { incoming ->
                     _uiState.update { current ->
-                        val merged = if (reset) {
+                        val uniqueIncoming = if (reset) {
                             incoming
                         } else {
                             val seen = current.films.map { it.url }.toHashSet()
-                            current.films + incoming.filter { it.url !in seen }
+                            incoming.filter { it.url !in seen }
                         }
+                        val merged = if (reset) incoming else current.films + uniqueIncoming
                         current.copy(
                             films = merged,
                             page = targetPage,
                             isInitialLoading = false,
                             isRefreshing = false,
                             isLoadingMore = false,
-                            hasMore = incoming.isNotEmpty(),
+                            hasMore = uniqueIncoming.isNotEmpty(),
                             errorMessage = null
                         )
                     }
@@ -244,6 +411,30 @@ class HomeViewModel(
                     }
                 }
             )
+        }
+    }
+
+    private fun findNextEpisode(
+        seasons: List<SeasonItem>,
+        currentSeasonId: String?,
+        currentEpisodeId: String?
+    ): Pair<String?, String?> {
+        if (currentSeasonId.isNullOrBlank() || currentEpisodeId.isNullOrBlank()) return null to null
+        val seasonIdx = seasons.indexOfFirst { it.seasonId == currentSeasonId }
+        if (seasonIdx < 0) return null to null
+        val season = seasons[seasonIdx]
+        val epIdx = season.episodes.indexOfFirst { it.episodeId == currentEpisodeId }
+        if (epIdx < 0) return null to null
+        return when {
+            epIdx + 1 < season.episodes.size -> {
+                val nextEp = season.episodes[epIdx + 1]
+                nextEp.seasonId to nextEp.episodeId
+            }
+            seasonIdx + 1 < seasons.size && seasons[seasonIdx + 1].episodes.isNotEmpty() -> {
+                val nextEp = seasons[seasonIdx + 1].episodes.first()
+                nextEp.seasonId to nextEp.episodeId
+            }
+            else -> null to null
         }
     }
 }

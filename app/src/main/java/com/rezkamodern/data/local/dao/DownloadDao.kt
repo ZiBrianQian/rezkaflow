@@ -97,6 +97,9 @@ interface DownloadDao {
     )
     suspend fun pauseAllStaleActive(reason: String?)
 
+    @Query("UPDATE downloads SET streamUrl = :streamUrl WHERE id = :id")
+    suspend fun updateStreamUrl(id: String, streamUrl: String)
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteById(id: String)
 }

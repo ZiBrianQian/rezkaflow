@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
@@ -34,6 +35,24 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="hdrezka.ag" />
+                <data android:host="rezka.ag" />
+                <data android:host="hdrzk.org" />
+                <data android:host="hdrezka.me" />
+                <data android:host="hdrezka.co" />
+                <data android:host="hdrezka.cm" />
+                <data android:pathPrefix="/films/" />
+                <data android:pathPrefix="/series/" />
+                <data android:pathPrefix="/cartoons/" />
+                <data android:pathPrefix="/animation/" />
+                <data android:pathPrefix="/show/" />
             </intent-filter>
         </activity>
 

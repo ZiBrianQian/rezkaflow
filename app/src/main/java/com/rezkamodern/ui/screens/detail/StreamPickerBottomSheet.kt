@@ -24,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -63,7 +65,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,6 +95,7 @@ fun StreamPickerBottomSheet(
     onExternalDownloader: () -> Unit,
     onCopyLink: (String) -> Unit,
     onDownloadSeason: () -> Unit,
+    onDownloadSelectedEpisodes: (Set<String>) -> Unit = {},
     onRetryStreams: () -> Unit,
     onOpenDownloads: () -> Unit,
     onPauseDownload: (String) -> Unit,
@@ -103,7 +108,10 @@ fun StreamPickerBottomSheet(
     val details = state.details ?: return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.86f).dp
+    val haptics = LocalHapticFeedback.current
     var voiceQuery by remember { mutableStateOf("") }
+    var isMultiSelectMode by remember(mode) { mutableStateOf(false) }
+    var selectedEpisodeIds by remember(mode, state.selectedSeasonId) { mutableStateOf(emptySet<String>()) }
 
     val filteredVoices = remember(details.voices, voiceQuery) {
         if (voiceQuery.isBlank()) details.voices
@@ -334,7 +342,10 @@ fun StreamPickerBottomSheet(
                                     state.latestProgress?.voiceId == voice.id
                                 FilterChip(
                                     selected = isSelected,
-                                    onClick = { onSelectVoice(voice) },
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onSelectVoice(voice)
+                                    },
                                     label = {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -388,47 +399,149 @@ fun StreamPickerBottomSheet(
                 // Seasons & Episodes section for series
                 if (details.isSeries) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Сезоны и серии",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = RezkaUiPalette.TextPrimary
-                            )
-                            if (selectedSeason != null && selectedSeason.episodes.isNotEmpty()) {
-                                TextButton(
-                                    onClick = onDownloadSeason,
-                                    enabled = !state.isBatchDownloading
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Сезоны и серии",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = RezkaUiPalette.TextPrimary
+                                )
+                                if (mode != StreamPickerMode.DOWNLOAD && selectedSeason != null && selectedSeason.episodes.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = onDownloadSeason,
+                                        enabled = !state.isBatchDownloading
+                                    ) {
+                                        if (state.isBatchDownloading) {
+                                            CircularProgressIndicator(
+                                                color = RezkaUiPalette.Accent,
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = state.batchDownloadProgress ?: "Подготовка...",
+                                                color = RezkaUiPalette.Accent,
+                                                fontSize = 12.sp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = null,
+                                                tint = RezkaUiPalette.Accent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Скачать сезон",
+                                                color = RezkaUiPalette.Accent,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (mode == StreamPickerMode.DOWNLOAD && selectedSeason != null && selectedSeason.episodes.isNotEmpty()) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (state.isBatchDownloading) {
-                                        CircularProgressIndicator(
-                                            color = RezkaUiPalette.Accent,
-                                            modifier = Modifier.size(14.dp),
-                                            strokeWidth = 2.dp
+                                    FilterChip(
+                                        selected = isMultiSelectMode,
+                                        enabled = !state.isBatchDownloading,
+                                        onClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            isMultiSelectMode = !isMultiSelectMode
+                                            if (!isMultiSelectMode) {
+                                                selectedEpisodeIds = emptySet()
+                                            }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "Выбрать серии",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = RezkaUiPalette.Surface,
+                                            labelColor = RezkaUiPalette.TextSecondary,
+                                            selectedContainerColor = RezkaUiPalette.Accent,
+                                            selectedLabelColor = Color.White
+                                        ),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isMultiSelectMode) RezkaUiPalette.Accent else RezkaUiPalette.Border
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = state.batchDownloadProgress ?: "Подготовка...",
-                                            color = RezkaUiPalette.Accent,
-                                            fontSize = 12.sp
+                                    )
+                                    TextButton(
+                                        onClick = onDownloadSeason,
+                                        enabled = !state.isBatchDownloading
+                                    ) {
+                                        if (state.isBatchDownloading) {
+                                            CircularProgressIndicator(
+                                                color = RezkaUiPalette.Accent,
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = state.batchDownloadProgress ?: "Подготовка...",
+                                                color = RezkaUiPalette.Accent,
+                                                fontSize = 12.sp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = null,
+                                                tint = RezkaUiPalette.Accent,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Скачать сезон",
+                                                color = RezkaUiPalette.Accent,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    if (isMultiSelectMode) {
+                                        FilterChip(
+                                            selected = false,
+                                            enabled = !state.isBatchDownloading,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedEpisodeIds = selectedSeason.episodes.map { it.episodeId }.toSet()
+                                            },
+                                            label = { Text("Все", style = MaterialTheme.typography.labelMedium) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = RezkaUiPalette.Surface,
+                                                labelColor = RezkaUiPalette.TextPrimary
+                                            ),
+                                            border = BorderStroke(1.dp, RezkaUiPalette.Border)
                                         )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Download,
-                                            contentDescription = null,
-                                            tint = RezkaUiPalette.Accent,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = "Скачать сезон",
-                                            color = RezkaUiPalette.Accent,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                        FilterChip(
+                                            selected = false,
+                                            enabled = !state.isBatchDownloading && selectedEpisodeIds.isNotEmpty(),
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                selectedEpisodeIds = emptySet()
+                                            },
+                                            label = { Text("Снять", style = MaterialTheme.typography.labelMedium) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                containerColor = RezkaUiPalette.Surface,
+                                                labelColor = RezkaUiPalette.TextSecondary
+                                            ),
+                                            border = BorderStroke(1.dp, RezkaUiPalette.Border)
                                         )
                                     }
                                 }
@@ -487,6 +600,7 @@ fun StreamPickerBottomSheet(
                                     selectedSeason.episodes.forEach { ep ->
                                         val isSelected = state.selectedSeasonId == ep.seasonId &&
                                             state.selectedEpisodeId == ep.episodeId
+                                        val isChecked = ep.episodeId in selectedEpisodeIds
                                         val dlInfo: DownloadTaskInfo? = state.filmDownloads.firstOrNull { dl ->
                                             dl.season == ep.seasonId &&
                                                 dl.episode == ep.episodeId &&
@@ -498,8 +612,21 @@ fun StreamPickerBottomSheet(
                                         EpisodePill(
                                             label = ep.episodeId,
                                             selected = isSelected,
+                                            multiSelectMode = mode == StreamPickerMode.DOWNLOAD && isMultiSelectMode,
+                                            checked = isChecked,
                                             downloadStatus = dlInfo?.status,
-                                            onClick = { onSelectEpisode(ep.seasonId, ep.episodeId) }
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                if (mode == StreamPickerMode.DOWNLOAD && isMultiSelectMode) {
+                                                    selectedEpisodeIds = if (isChecked) {
+                                                        selectedEpisodeIds - ep.episodeId
+                                                    } else {
+                                                        selectedEpisodeIds + ep.episodeId
+                                                    }
+                                                } else {
+                                                    onSelectEpisode(ep.seasonId, ep.episodeId)
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -689,13 +816,25 @@ fun StreamPickerBottomSheet(
                     )
                 }
 
-                val smartTask = if (mode == StreamPickerMode.DOWNLOAD) exactQualityDownload else null
+                val isSeriesMultiSelect = mode == StreamPickerMode.DOWNLOAD && details.isSeries && isMultiSelectMode
+                val smartTask = if (mode == StreamPickerMode.DOWNLOAD && !isSeriesMultiSelect) exactQualityDownload else null
                 val primaryLabel: String
                 val primaryIcon: androidx.compose.ui.graphics.vector.ImageVector
                 val primaryEnabled: Boolean
                 val primaryClick: () -> Unit
 
                 when {
+                    isSeriesMultiSelect -> {
+                        primaryLabel = if (state.isBatchDownloading) {
+                            state.batchDownloadProgress ?: "Подготовка..."
+                        } else {
+                            "Скачать выбранные (${selectedEpisodeIds.size})"
+                        }
+                        primaryIcon = Icons.Rounded.Download
+                        primaryEnabled = selectedEpisodeIds.isNotEmpty() && !state.isBatchDownloading
+                        primaryClick = { onDownloadSelectedEpisodes(selectedEpisodeIds) }
+                    }
+
                     smartTask != null && (smartTask.status == DownloadStatus.DOWNLOADING || smartTask.status == DownloadStatus.QUEUED) -> {
                         val pctText = if (smartTask.status == DownloadStatus.DOWNLOADING && smartTask.totalBytes > 0L) {
                             val pct = ((smartTask.downloadedBytes * 100L) / smartTask.totalBytes).toInt().coerceIn(0, 100)
@@ -999,19 +1138,22 @@ private fun EpisodePill(
     label: String,
     selected: Boolean,
     downloadStatus: DownloadStatus?,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    multiSelectMode: Boolean = false,
+    checked: Boolean = false
 ) {
+    val isHighlighted = if (multiSelectMode) checked else selected
     Box(
         modifier = Modifier
             .height(38.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
-                if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Surface
+                if (isHighlighted) RezkaUiPalette.Accent else RezkaUiPalette.Surface
             )
             .border(
                 width = 1.dp,
                 color = when {
-                    selected -> RezkaUiPalette.Accent
+                    isHighlighted -> RezkaUiPalette.Accent
                     downloadStatus == DownloadStatus.COMPLETED -> RezkaUiPalette.Success
                     downloadStatus == DownloadStatus.FAILED -> Color(0xFFFF6B6B)
                     downloadStatus == DownloadStatus.PAUSED -> RezkaUiPalette.Gold
@@ -1029,25 +1171,33 @@ private fun EpisodePill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
+            if (multiSelectMode) {
+                Icon(
+                    imageVector = if (checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                    contentDescription = null,
+                    tint = if (checked) Color.White else RezkaUiPalette.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
             Text(
                 text = "Сер. $label",
-                color = if (selected) Color.White else RezkaUiPalette.TextPrimary,
+                color = if (isHighlighted) Color.White else RezkaUiPalette.TextPrimary,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium
             )
             when (downloadStatus) {
                 DownloadStatus.COMPLETED -> {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = "Скачано",
-                        tint = if (selected) Color.White else RezkaUiPalette.Success,
+                        tint = if (isHighlighted) Color.White else RezkaUiPalette.Success,
                         modifier = Modifier.size(14.dp)
                     )
                 }
 
                 DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> {
                     CircularProgressIndicator(
-                        color = if (selected) Color.White else RezkaUiPalette.Accent,
+                        color = if (isHighlighted) Color.White else RezkaUiPalette.Accent,
                         modifier = Modifier.size(12.dp),
                         strokeWidth = 1.8.dp
                     )

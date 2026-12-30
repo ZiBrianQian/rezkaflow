@@ -1,11 +1,17 @@
 package com.rezkamodern.ui.screens.settings
 
+import android.content.Context
+import android.content.Intent
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rezkamodern.BuildConfig
 import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.data.prefs.UserSettings
 import com.rezkamodern.data.repository.RezkaRepository
+import com.rezkamodern.data.update.AppUpdater
+import com.rezkamodern.domain.model.AppUpdateInfo
 import com.rezkamodern.domain.model.MirrorPingResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -14,18 +20,28 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 
 data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
     val pingResults: Map<String, MirrorPingResult> = emptyMap(),
     val pingingMirrors: Set<String> = emptySet(),
+    val isAutoSelectingMirror: Boolean = false,
     val isLoggingIn: Boolean = false,
-    val loginError: String? = null
+    val loginError: String? = null,
+    val isCheckingUpdate: Boolean = false,
+    val updateInfo: AppUpdateInfo? = null,
+    val updateCheckedOnce: Boolean = false,
+    val updateError: String? = null,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Int = 0,
+    val downloadedUpdateFile: File? = null
 )
 
 class SettingsViewModel(
     private val appSettings: AppSettings,
-    private val repository: RezkaRepository
+    private val repository: RezkaRepository,
+    private val appUpdater: AppUpdater
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -33,6 +49,9 @@ class SettingsViewModel(
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val _installEvents = MutableSharedFlow<Intent>(extraBufferCapacity = 4)
+    val installEvents: SharedFlow<Intent> = _installEvents.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -89,6 +108,52 @@ class SettingsViewModel(
         }
     }
 
+    fun autoSelectBestMirror() {
+        if (_uiState.value.isAutoSelectingMirror) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAutoSelectingMirror = true) }
+            try {
+                val best = repository.findBestWorkingMirror()
+                if (best != null && best.reachable) {
+                    appSettings.setMirrorUrl(best.url)
+                    repository.clearCache()
+                    _uiState.update {
+                        it.copy(pingResults = it.pingResults + (best.url to best))
+                    }
+                    _messages.emit("Выбрано лучшее зеркало: ${best.url} (${best.latencyMs} мс)")
+                } else {
+                    _messages.emit("Рабочее зеркало не найдено")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _messages.emit("Рабочее зеркало не найдено")
+            } finally {
+                _uiState.update { it.copy(isAutoSelectingMirror = false) }
+            }
+        }
+    }
+
+    fun setAmoledBlack(enabled: Boolean) {
+        viewModelScope.launch { appSettings.setAmoledBlack(enabled) }
+    }
+
+    fun setAccentColorKey(key: String) {
+        viewModelScope.launch { appSettings.setAccentColorKey(key) }
+    }
+
+    fun setSeekStepSeconds(seconds: Int) {
+        viewModelScope.launch { appSettings.setSeekStepSeconds(seconds) }
+    }
+
+    fun setSubtitleTextScale(scale: Float) {
+        viewModelScope.launch { appSettings.setSubtitleTextScale(scale) }
+    }
+
+    fun setSubtitleBgOpacity(opacity: Float) {
+        viewModelScope.launch { appSettings.setSubtitleBgOpacity(opacity) }
+    }
+
     fun setPreferredQuality(quality: String) {
         viewModelScope.launch { appSettings.setPreferredQuality(quality) }
     }
@@ -127,6 +192,117 @@ class SettingsViewModel(
             runCatching { repository.httpClient.cache?.evictAll() }
             _messages.emit("Кэш страниц и HTTP очищен")
         }
+    }
+
+    fun checkForUpdates() {
+        if (_uiState.value.isCheckingUpdate || _uiState.value.isDownloadingUpdate) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isCheckingUpdate = true, updateError = null) }
+            val result = appUpdater.checkLatestRelease(BuildConfig.VERSION_NAME)
+            result.fold(
+                onSuccess = { info ->
+                    _uiState.update {
+                        val keepFile = it.updateInfo?.tagName == info.tagName &&
+                            it.downloadedUpdateFile?.exists() == true
+                        it.copy(
+                            isCheckingUpdate = false,
+                            updateInfo = info,
+                            updateCheckedOnce = true,
+                            updateError = null,
+                            downloadedUpdateFile = if (keepFile) it.downloadedUpdateFile else null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            updateCheckedOnce = true,
+                            updateError = err.message ?: "Не удалось проверить обновления"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun downloadAndInstallUpdate(context: Context) {
+        val currentState = _uiState.value
+        if (currentState.isDownloadingUpdate) return
+        val info = currentState.updateInfo ?: return
+        val appContext = context.applicationContext ?: context
+
+        val existingFile = currentState.downloadedUpdateFile
+        if (existingFile != null && existingFile.exists() && existingFile.length() > 0L) {
+            viewModelScope.launch { emitInstallIntent(appContext, existingFile) }
+            return
+        }
+
+        val downloadUrl = info.apkDownloadUrl?.takeIf { it.isNotBlank() }
+        if (downloadUrl == null) {
+            viewModelScope.launch {
+                _messages.emit("APK-файл не найден в релизе")
+            }
+            return
+        }
+
+        val versionSlug = info.latestVersion
+            .ifBlank { info.tagName.removePrefix("v").removePrefix("V") }
+            .ifBlank { "latest" }
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val fileName = "RezkaFlow-$versionSlug.apk"
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    updateDownloadProgress = 0,
+                    updateError = null
+                )
+            }
+            val result = appUpdater.downloadApk(
+                context = appContext,
+                url = downloadUrl,
+                fileName = fileName,
+                onProgress = { progress ->
+                    _uiState.update { it.copy(updateDownloadProgress = progress) }
+                }
+            )
+            result.fold(
+                onSuccess = { apkFile ->
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateDownloadProgress = 100,
+                            downloadedUpdateFile = apkFile,
+                            updateError = null
+                        )
+                    }
+                    emitInstallIntent(appContext, apkFile)
+                },
+                onFailure = { err ->
+                    val message = err.message ?: "Не удалось скачать обновление"
+                    _uiState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateDownloadProgress = 0,
+                            updateError = message
+                        )
+                    }
+                    _messages.emit(message)
+                }
+            )
+        }
+    }
+
+    private suspend fun emitInstallIntent(context: Context, apkFile: File) {
+        runCatching { appUpdater.buildInstallIntent(context, apkFile) }
+            .onSuccess { _installEvents.emit(it) }
+            .onFailure { err ->
+                val message = err.message ?: "Не удалось открыть установщик"
+                _uiState.update { it.copy(updateError = message) }
+                _messages.emit(message)
+            }
     }
 
     fun login(username: String, password: String, onSuccess: () -> Unit) {

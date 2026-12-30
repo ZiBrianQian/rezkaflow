@@ -11,6 +11,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rezkamodern.data.prefs.UserSettings
 import com.rezkamodern.ui.navigation.RezkaNavHost
 import com.rezkamodern.ui.theme.RezkaFlowTheme
 
@@ -21,6 +23,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var pendingRoute by mutableStateOf<String?>(null)
+    private var pendingFilmUrl by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -30,13 +33,22 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
         pendingRoute = intent?.getStringExtra(EXTRA_OPEN_ROUTE)
+        pendingFilmUrl = extractDeepLinkUrl(intent)
         val container = (application as RezkaApp).container
         setContent {
-            RezkaFlowTheme {
+            val settings by container.appSettings.settingsFlow.collectAsStateWithLifecycle(
+                initialValue = UserSettings()
+            )
+            RezkaFlowTheme(
+                amoledBlack = settings.amoledBlack,
+                accentColorKey = settings.accentColorKey
+            ) {
                 RezkaNavHost(
                     container = container,
                     pendingRoute = pendingRoute,
-                    onPendingRouteConsumed = { pendingRoute = null }
+                    onPendingRouteConsumed = { pendingRoute = null },
+                    pendingFilmUrl = pendingFilmUrl,
+                    onPendingFilmUrlConsumed = { pendingFilmUrl = null }
                 )
             }
         }
@@ -49,5 +61,16 @@ class MainActivity : ComponentActivity() {
         if (!target.isNullOrBlank()) {
             pendingRoute = target
         }
+        val deepLinkUrl = extractDeepLinkUrl(intent)
+        if (!deepLinkUrl.isNullOrBlank()) {
+            pendingFilmUrl = deepLinkUrl
+        }
+    }
+
+    private fun extractDeepLinkUrl(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_VIEW) return null
+        val data = intent.data ?: return null
+        val scheme = data.scheme?.lowercase() ?: return null
+        return if (scheme == "http" || scheme == "https") data.toString() else null
     }
 }

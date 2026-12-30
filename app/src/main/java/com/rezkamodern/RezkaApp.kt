@@ -7,7 +7,11 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.rezkamodern.data.download.DownloadDepsHolder
 import com.rezkamodern.di.AppContainer
+import com.rezkamodern.domain.model.SubtitleStyleSettings
+import com.rezkamodern.domain.model.VoiceItem
 import com.rezkamodern.player.PlayerDepsHolder
+import com.rezkamodern.ui.navigation.pickPreferredStream
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +31,22 @@ class RezkaApp : Application(), ImageLoaderFactory {
         DownloadDepsHolder.httpClientProvider = { container.downloadHttpClient }
         DownloadDepsHolder.appSettingsProvider = { container.appSettings }
         DownloadDepsHolder.databaseProvider = { container.database }
+        DownloadDepsHolder.refreshStreamUrlProvider = { task ->
+            try {
+                val voice = VoiceItem(id = task.voiceId, name = task.voiceName)
+                val bundleResult = if (!task.season.isNullOrBlank() && !task.episode.isNullOrBlank()) {
+                    container.repository.getEpisodeStreams(task.filmId, voice, task.season, task.episode)
+                } else {
+                    container.repository.getMovieStreams(task.filmId, voice)
+                }
+                val bundle = bundleResult.getOrNull()
+                bundle?.let { pickPreferredStream(it.streams, task.quality)?.bestDownloadUrl }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         appScope.launch {
             container.downloadFacade.reconcileOnProcessStart()
@@ -45,6 +65,26 @@ class RezkaApp : Application(), ImageLoaderFactory {
         }
         PlayerDepsHolder.autoPlayNextProvider = {
             container.appSettings.getCurrent().autoPlayNextEpisode
+        }
+        PlayerDepsHolder.fetchSeasons = { filmId, voice ->
+            container.repository.getSeasons(filmId, voice)
+        }
+        PlayerDepsHolder.fetchMovieStreams = { filmId, voice ->
+            container.repository.getMovieStreams(filmId, voice)
+        }
+        PlayerDepsHolder.seekStepSecondsProvider = {
+            container.appSettings.getCurrent().seekStepSeconds
+        }
+        PlayerDepsHolder.subtitleStyleProvider = {
+            val s = container.appSettings.getCurrent()
+            SubtitleStyleSettings(
+                textScale = s.subtitleTextScale,
+                bgOpacity = s.subtitleBgOpacity
+            )
+        }
+        PlayerDepsHolder.saveSubtitleStyle = { style ->
+            container.appSettings.setSubtitleTextScale(style.textScale)
+            container.appSettings.setSubtitleBgOpacity(style.bgOpacity)
         }
     }
 

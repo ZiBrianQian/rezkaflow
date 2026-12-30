@@ -7,6 +7,12 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,9 +35,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Pause
@@ -41,10 +52,12 @@ import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -56,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,12 +93,14 @@ import com.rezkamodern.data.download.ExternalDownloadHelper
 import com.rezkamodern.di.AppContainer
 import com.rezkamodern.domain.model.DownloadStatus
 import com.rezkamodern.domain.model.DownloadTaskInfo
+import com.rezkamodern.domain.model.OfflineEpisodeRef
 import com.rezkamodern.player.PlayerActivity
 import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.formatBytesRu
 import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
+import com.rezkamodern.ui.navigation.formatDurationMs
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import kotlinx.coroutines.launch
 
@@ -106,6 +122,13 @@ fun DownloadsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var pendingDeleteTask by remember { mutableStateOf<DownloadTaskInfo?>(null) }
+    var pendingDeleteWatchedFolder by remember { mutableStateOf<SeriesDownloadFolderUi?>(null) }
+    var expandedFilmIds by rememberSaveable(
+        stateSaver = listSaver<Set<Int>, Int>(
+            save = { it.toList() },
+            restore = { it.toSet() }
+        )
+    ) { mutableStateOf(emptySet()) }
 
     val needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     var notificationBannerDismissed by rememberSaveable { mutableStateOf(false) }
@@ -158,33 +181,52 @@ fun DownloadsScreen(
         notificationRequestedOnce = true
     }
 
-    val playOffline: (DownloadTaskInfo) -> Unit = { task ->
-        val localUri = task.contentUri ?: task.localFilePath
-        if (localUri.isNullOrBlank()) {
-            scope.launch {
-                snackbarHostState.showSnackbar("Локальный файл не найден")
+    val playOffline: (DownloadTaskInfo, List<OfflineEpisodeRef>, String) -> Unit =
+        { task, offlinePlaylist, filmUrl ->
+            val localUri = task.contentUri ?: task.localFilePath
+            if (localUri.isNullOrBlank()) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Локальный файл не найден")
+                }
+            } else {
+                scope.launch {
+                    val startPos = viewModel.getSavedPositionMs(task)
+                    val args = PlayerLaunchArgs(
+                        filmId = task.filmId,
+                        filmUrl = filmUrl,
+                        filmTitle = task.filmTitle,
+                        posterUrl = task.posterUrl,
+                        voiceId = task.voiceId,
+                        voiceName = task.voiceName,
+                        season = task.season,
+                        episode = task.episode,
+                        quality = task.quality,
+                        streamUrl = localUri,
+                        isHls = task.isHls,
+                        isLocalFile = true,
+                        subtitleUrl = task.subtitleLocalPath,
+                        subtitleLang = task.subtitleLang,
+                        startPositionMs = startPos,
+                        offlinePlaylist = offlinePlaylist
+                    )
+                    context.startActivity(PlayerActivity.createIntent(context, args))
+                }
             }
-        } else {
-            scope.launch {
-                val startPos = viewModel.getSavedPositionMs(task)
-                val args = PlayerLaunchArgs(
-                    filmId = task.filmId,
-                    filmUrl = "",
-                    filmTitle = task.filmTitle,
-                    posterUrl = task.posterUrl,
-                    voiceId = task.voiceId,
-                    voiceName = task.voiceName,
-                    season = task.season,
-                    episode = task.episode,
-                    quality = task.quality,
-                    streamUrl = localUri,
-                    isHls = task.isHls,
-                    isLocalFile = true,
-                    subtitleUrl = task.subtitleLocalPath,
-                    subtitleLang = task.subtitleLang,
-                    startPositionMs = startPos
-                )
-                context.startActivity(PlayerActivity.createIntent(context, args))
+        }
+
+    val openExternal: (DownloadTaskInfo) -> Unit = { task ->
+        val uri = task.contentUri ?: task.localFilePath.orEmpty()
+        if (uri.isNotBlank()) {
+            val ok = ExternalDownloadHelper.openInExternalPlayer(
+                context,
+                task.filmTitle,
+                uri,
+                task.subtitleLocalPath
+            )
+            if (!ok) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Не найден внешний плеер")
+                }
             }
         }
     }
@@ -276,7 +318,8 @@ fun DownloadsScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Storage,
@@ -284,12 +327,19 @@ fun DownloadsScreen(
                         tint = RezkaUiPalette.Accent,
                         modifier = Modifier.size(20.dp)
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Занято: ${formatBytesRu(state.totalDownloadedBytes)}",
+                            text = buildString {
+                                append("Занято: ${formatBytesRu(state.totalDownloadedBytes)}")
+                                if (state.freeStorageBytes > 0L) {
+                                    append(" • Свободно: ${formatBytesRu(state.freeStorageBytes)}")
+                                }
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = RezkaUiPalette.TextPrimary
+                            color = RezkaUiPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Скачано: ${state.completedTasks.size} • В очереди: ${state.activeTasks.size}",
@@ -321,13 +371,41 @@ fun DownloadsScreen(
                 ) {
                     if (state.activeTasks.isNotEmpty()) {
                         item(key = "active_hdr") {
-                            Text(
-                                text = "Активные загрузки",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = RezkaUiPalette.TextPrimary,
-                                modifier = Modifier.padding(top = 4.dp)
-                            )
+                            val showBulkControls = (state.activeRunningCount + state.pausedCount) > 1
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Активные загрузки",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RezkaUiPalette.TextPrimary
+                                )
+                                if (showBulkControls) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (state.activeRunningCount > 0) {
+                                            CompactBulkChip(
+                                                label = "Пауза все",
+                                                icon = Icons.Rounded.Pause,
+                                                tint = RezkaUiPalette.TextPrimary,
+                                                onClick = viewModel::pauseAll
+                                            )
+                                        }
+                                        if (state.pausedCount > 0) {
+                                            CompactBulkChip(
+                                                label = "Продолжить все",
+                                                icon = Icons.Rounded.PlayArrow,
+                                                tint = RezkaUiPalette.Accent,
+                                                onClick = viewModel::resumeAll
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                         items(state.activeTasks, key = { "act_${it.id}" }) { task ->
                             ActiveDownloadCard(
@@ -340,7 +418,7 @@ fun DownloadsScreen(
                         }
                     }
 
-                    if (state.completedTasks.isNotEmpty()) {
+                    if (state.completedEntries.isNotEmpty()) {
                         item(key = "done_hdr") {
                             Text(
                                 text = "Скачанные (офлайн)",
@@ -350,28 +428,66 @@ fun DownloadsScreen(
                                 modifier = Modifier.padding(top = 10.dp)
                             )
                         }
-                        items(state.completedTasks, key = { "done_${it.id}" }) { task ->
-                            CompletedDownloadCard(
-                                task = task,
-                                onPlay = { playOffline(task) },
-                                onOpenExternal = {
-                                    val uri = task.contentUri ?: task.localFilePath.orEmpty()
-                                    if (uri.isNotBlank()) {
-                                        val ok = ExternalDownloadHelper.openInExternalPlayer(
-                                            context,
-                                            task.filmTitle,
-                                            uri,
-                                            task.subtitleLocalPath
-                                        )
-                                        if (!ok) {
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar("Не найден внешний плеер")
+                        items(
+                            items = state.completedEntries,
+                            key = { entry ->
+                                when (entry) {
+                                    is CompletedDownloadEntry.SeriesFolder -> "folder_${entry.folder.filmId}"
+                                    is CompletedDownloadEntry.SingleItem -> "done_${entry.item.task.id}"
+                                }
+                            }
+                        ) { entry ->
+                            when (entry) {
+                                is CompletedDownloadEntry.SeriesFolder -> {
+                                    val folder = entry.folder
+                                    val isExpanded = folder.filmId in expandedFilmIds
+                                    SeriesFolderCard(
+                                        folder = folder,
+                                        expanded = isExpanded,
+                                        onToggleExpand = {
+                                            expandedFilmIds = if (isExpanded) {
+                                                expandedFilmIds - folder.filmId
+                                            } else {
+                                                expandedFilmIds + folder.filmId
                                             }
-                                        }
-                                    }
-                                },
-                                onDelete = { pendingDeleteTask = task }
-                            )
+                                        },
+                                        onWatchNext = {
+                                            val next = folder.nextEpisode
+                                            playOffline(
+                                                next.task,
+                                                folder.offlinePlaylist,
+                                                next.progress?.filmUrl.orEmpty()
+                                            )
+                                        },
+                                        onDeleteWatched = { pendingDeleteWatchedFolder = folder },
+                                        onPlayEpisode = { episode ->
+                                            playOffline(
+                                                episode.task,
+                                                folder.offlinePlaylist,
+                                                episode.progress?.filmUrl.orEmpty()
+                                            )
+                                        },
+                                        onOpenExternal = { episode -> openExternal(episode.task) },
+                                        onDeleteEpisode = { episode -> pendingDeleteTask = episode.task }
+                                    )
+                                }
+
+                                is CompletedDownloadEntry.SingleItem -> {
+                                    val item = entry.item
+                                    CompletedDownloadCard(
+                                        item = item,
+                                        onPlay = {
+                                            playOffline(
+                                                item.task,
+                                                entry.offlinePlaylist,
+                                                item.progress?.filmUrl.orEmpty()
+                                            )
+                                        },
+                                        onOpenExternal = { openExternal(item.task) },
+                                        onDelete = { pendingDeleteTask = item.task }
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -420,6 +536,376 @@ fun DownloadsScreen(
                 }
             }
         )
+    }
+
+    pendingDeleteWatchedFolder?.let { folder ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteWatchedFolder = null },
+            containerColor = RezkaUiPalette.Elevated,
+            titleContentColor = RezkaUiPalette.TextPrimary,
+            textContentColor = RezkaUiPalette.TextSecondary,
+            title = { Text("Удалить просмотренные серии?") },
+            text = {
+                Text(
+                    text = "Будет удалено серий: ${folder.watchedTaskIds.size} («${folder.filmTitle}»). Непросмотренные файлы останутся на устройстве."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteTasks(folder.watchedTaskIds)
+                        pendingDeleteWatchedFolder = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RezkaUiPalette.Accent,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Удалить")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteWatchedFolder = null }) {
+                    Text("Отмена", color = RezkaUiPalette.TextSecondary)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CompactBulkChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = label,
+            color = tint,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SeriesFolderCard(
+    folder: SeriesDownloadFolderUi,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onWatchNext: () -> Unit,
+    onDeleteWatched: () -> Unit,
+    onPlayEpisode: (CompletedEpisodeUi) -> Unit,
+    onOpenExternal: (CompletedEpisodeUi) -> Unit,
+    onDeleteEpisode: (CompletedEpisodeUi) -> Unit
+) {
+    val watchedFraction = (folder.watchedCount.toFloat() / folder.episodes.size.coerceAtLeast(1).toFloat())
+        .coerceIn(0f, 1f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(12.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                AsyncImage(
+                    model = folder.posterUrl,
+                    contentDescription = folder.filmTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .width(56.dp)
+                        .height(80.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(RezkaUiPalette.Elevated)
+                )
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = RezkaUiPalette.Accent,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "${folder.episodes.size}",
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = folder.filmTitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = RezkaUiPalette.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${folder.episodes.size} сер. • ${formatBytesRu(folder.totalBytes)}",
+                    fontSize = 11.sp,
+                    color = RezkaUiPalette.TextSecondary
+                )
+                Text(
+                    text = "Просмотрено: ${folder.watchedCount} из ${folder.episodes.size}",
+                    fontSize = 11.sp,
+                    color = if (folder.watchedCount >= folder.episodes.size) RezkaUiPalette.Success else RezkaUiPalette.TextSecondary,
+                    fontWeight = FontWeight.Medium
+                )
+                LinearProgressIndicator(
+                    progress = { watchedFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = if (folder.watchedCount >= folder.episodes.size) RezkaUiPalette.Success else RezkaUiPalette.Accent,
+                    trackColor = RezkaUiPalette.Elevated
+                )
+            }
+
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "Свернуть" else "Развернуть",
+                    tint = RezkaUiPalette.TextSecondary
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onWatchNext,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(36.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                shape = RoundedCornerShape(9.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RezkaUiPalette.Accent,
+                    contentColor = Color.White
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                val nextTask = folder.nextEpisode.task
+                val epLabel = if (!nextTask.season.isNullOrBlank() && !nextTask.episode.isNullOrBlank()) {
+                    " • S${nextTask.season} E${nextTask.episode}"
+                } else ""
+                Text(
+                    text = "Смотреть дальше$epLabel",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (folder.watchedTaskIds.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = onDeleteWatched,
+                    modifier = Modifier.height(36.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(1.dp, RezkaUiPalette.Border)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteSweep,
+                        contentDescription = null,
+                        tint = RezkaUiPalette.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Удалить просмотренные",
+                        color = RezkaUiPalette.TextSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HorizontalDivider(color = RezkaUiPalette.Border)
+                folder.episodes.forEach { ep ->
+                    FolderEpisodeRow(
+                        item = ep,
+                        onPlay = { onPlayEpisode(ep) },
+                        onOpenExternal = { onOpenExternal(ep) },
+                        onDelete = { onDeleteEpisode(ep) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderEpisodeRow(
+    item: CompletedEpisodeUi,
+    onPlay: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val task = item.task
+    val progressFraction = if (item.progress != null && item.progress.durationMs > 0L) {
+        (item.progress.positionMs.toFloat() / item.progress.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else null
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(RezkaUiPalette.Elevated)
+            .clickable(onClick = onPlay)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = buildEpisodeTitle(task),
+                        color = RezkaUiPalette.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (item.isWatched) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Просмотрено",
+                            tint = RezkaUiPalette.Success,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = buildString {
+                        append(task.voiceName.ifBlank { "Оригинал" })
+                        append(" • ${task.quality}")
+                        append(" • ${formatBytesRu(task.totalBytes.coerceAtLeast(task.downloadedBytes))}")
+                        if (item.isWatched) {
+                            append(" • Просмотрено")
+                        } else if (item.isInProgress && item.progress != null) {
+                            append(" • ${formatDurationMs(item.progress.positionMs)}")
+                        }
+                    },
+                    color = RezkaUiPalette.TextSecondary,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onPlay, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.PlayArrow,
+                        contentDescription = "Воспроизвести",
+                        tint = RezkaUiPalette.Accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onOpenExternal, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInNew,
+                        contentDescription = "Внешний плеер",
+                        tint = RezkaUiPalette.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Удалить",
+                        tint = RezkaUiPalette.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        if (item.isInProgress && progressFraction != null) {
+            LinearProgressIndicator(
+                progress = { progressFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(RoundedCornerShape(2.dp)),
+                color = RezkaUiPalette.Accent,
+                trackColor = RezkaUiPalette.Background
+            )
+        }
     }
 }
 
@@ -567,11 +1053,12 @@ private fun ActiveDownloadCard(
 
 @Composable
 private fun CompletedDownloadCard(
-    task: DownloadTaskInfo,
+    item: CompletedEpisodeUi,
     onPlay: () -> Unit,
     onOpenExternal: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val task = item.task
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -629,6 +1116,19 @@ private fun CompletedDownloadCard(
                     color = RezkaUiPalette.Success,
                     fontWeight = FontWeight.Medium
                 )
+                if (item.isWatched) {
+                    Text(
+                        text = "• Просмотрено",
+                        fontSize = 10.sp,
+                        color = RezkaUiPalette.Success
+                    )
+                } else if (item.isInProgress && item.progress != null) {
+                    Text(
+                        text = "• ${formatDurationMs(item.progress.positionMs)}",
+                        fontSize = 10.sp,
+                        color = RezkaUiPalette.Accent
+                    )
+                }
                 if (task.isHls) {
                     Text(
                         text = "• TS/HLS",
@@ -665,6 +1165,12 @@ private fun CompletedDownloadCard(
             }
         }
     }
+}
+
+private fun buildEpisodeTitle(task: DownloadTaskInfo): String = when {
+    !task.season.isNullOrBlank() && !task.episode.isNullOrBlank() -> "Сезон ${task.season} • Серия ${task.episode}"
+    !task.episode.isNullOrBlank() -> "Серия ${task.episode}"
+    else -> task.filmTitle
 }
 
 private fun buildTaskSubtitle(task: DownloadTaskInfo): String = buildString {

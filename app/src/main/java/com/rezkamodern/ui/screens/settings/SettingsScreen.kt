@@ -1,10 +1,15 @@
 package com.rezkamodern.ui.screens.settings
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -15,22 +20,33 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.NetworkCheck
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +55,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,27 +69,37 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.rezkamodern.BuildConfig
 import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.di.AppContainer
+import com.rezkamodern.domain.model.AccentColorPreset
+import com.rezkamodern.domain.model.AppUpdateInfo
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.singleViewModelFactory
+import kotlinx.coroutines.launch
+import java.util.Locale
+import kotlin.math.abs
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -80,11 +107,15 @@ fun SettingsScreen(
     container: AppContainer,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
     val viewModel: SettingsViewModel = viewModel(
         factory = singleViewModelFactory {
             SettingsViewModel(
                 appSettings = container.appSettings,
-                repository = container.repository
+                repository = container.repository,
+                appUpdater = container.appUpdater
             )
         }
     )
@@ -102,7 +133,62 @@ fun SettingsScreen(
         }
     }
 
+    LaunchedEffect(viewModel, context) {
+        viewModel.installEvents.collect { installIntent ->
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !context.packageManager.canRequestPackageInstalls()
+                ) {
+                    val settingsIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    val opened = runCatching { context.startActivity(settingsIntent) }.isSuccess
+                    launch {
+                        snackbarHostState.showSnackbar(
+                            if (opened) {
+                                "Разрешите установку из неизвестных источников и нажмите «Установить обновление»"
+                            } else {
+                                "Разрешите установку из неизвестных источников в настройках устройства"
+                            }
+                        )
+                    }
+                    return@collect
+                }
+                context.startActivity(installIntent)
+            } catch (_: Exception) {
+                launch {
+                    snackbarHostState.showSnackbar(
+                        "Не удалось запустить установщик. Проверьте разрешение на установку из неизвестных источников."
+                    )
+                }
+            }
+        }
+    }
+
     val qualityOptions = listOf("Авто", "360p", "480p", "720p", "1080p", "1080p Ultra")
+    val seekStepOptions = listOf(5, 10, 15, 30)
+    val subtitleSizeOptions = listOf(
+        0.8f to "80%",
+        1.0f to "100%",
+        1.2f to "120%",
+        1.4f to "140%"
+    )
+    val subtitleBgOpacityOptions = listOf(
+        0.0f to "Нет",
+        0.5f to "50%",
+        0.7f to "70%",
+        0.95f to "95%"
+    )
+    val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val accentPresets = remember(supportsDynamicColor) {
+        AccentColorPreset.entries.filter {
+            supportsDynamicColor || it != AccentColorPreset.DYNAMIC
+        }
+    }
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
 
     Scaffold(
         containerColor = RezkaUiPalette.Background,
@@ -214,7 +300,7 @@ fun SettingsScreen(
                                     shape = RoundedCornerShape(10.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = RezkaUiPalette.Accent,
-                                        contentColor = Color.White
+                                        contentColor = onAccentColor
                                     )
                                 ) {
                                     Icon(
@@ -224,6 +310,98 @@ fun SettingsScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Войти")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // THEME / APPEARANCE SECTION
+                item(key = "section_theme") {
+                    SettingsCard(title = "Оформление") {
+                        SettingsSwitchRow(
+                            title = "AMOLED Pure Black",
+                            subtitle = "Чистый чёрный #000000 для OLED-экранов",
+                            checked = state.settings.amoledBlack,
+                            onCheckedChange = viewModel::setAmoledBlack
+                        )
+
+                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+                        Text(
+                            text = "Акцентный цвет",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RezkaUiPalette.TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val activeKey = if (!supportsDynamicColor &&
+                                state.settings.accentColorKey.equals(AccentColorPreset.DYNAMIC.key, ignoreCase = true)
+                            ) {
+                                AccentColorPreset.RED.key
+                            } else {
+                                state.settings.accentColorKey
+                            }
+
+                            accentPresets.forEach { preset ->
+                                val isSelected = activeKey.equals(preset.key, ignoreCase = true)
+                                val swatchColor = remember(preset, context) {
+                                    if (preset == AccentColorPreset.DYNAMIC &&
+                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                    ) {
+                                        dynamicDarkColorScheme(context).primary
+                                    } else {
+                                        Color(preset.colorHex)
+                                    }
+                                }
+                                val checkTint = if (swatchColor.luminance() > 0.48f) {
+                                    Color(0xFF121212)
+                                } else {
+                                    Color.White
+                                }
+
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { viewModel.setAccentColorKey(preset.key) }
+                                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .border(
+                                                width = if (isSelected) 2.dp else 1.dp,
+                                                color = if (isSelected) RezkaUiPalette.TextPrimary else RezkaUiPalette.Border,
+                                                shape = CircleShape
+                                            )
+                                            .padding(if (isSelected) 3.dp else 0.dp)
+                                            .clip(CircleShape)
+                                            .background(swatchColor),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Выбран",
+                                                tint = checkTint,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 11.sp,
+                                        color = if (isSelected) RezkaUiPalette.TextPrimary else RezkaUiPalette.TextSecondary,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -253,7 +431,34 @@ fun SettingsScreen(
                             color = RezkaUiPalette.TextSecondary
                         )
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = viewModel::autoSelectBestMirror,
+                            enabled = !state.isAutoSelectingMirror,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.6f))
+                        ) {
+                            if (state.isAutoSelectingMirror) {
+                                CircularProgressIndicator(
+                                    color = RezkaUiPalette.Accent,
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Подбор зеркала...", color = RezkaUiPalette.Accent, fontSize = 13.sp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = RezkaUiPalette.Accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Автоподбор", color = RezkaUiPalette.Accent, fontSize = 13.sp)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
 
                         state.settings.customMirrors.forEach { mirror ->
                             val isSelected = mirror == state.settings.mirrorUrl
@@ -377,7 +582,7 @@ fun SettingsScreen(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = RezkaUiPalette.Accent,
-                                    contentColor = Color.White
+                                    contentColor = onAccentColor
                                 )
                             ) {
                                 Icon(
@@ -414,7 +619,7 @@ fun SettingsScreen(
                                         containerColor = RezkaUiPalette.Background,
                                         labelColor = RezkaUiPalette.TextSecondary,
                                         selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = Color.White
+                                        selectedLabelColor = onAccentColor
                                     ),
                                     border = BorderStroke(
                                         1.dp,
@@ -444,7 +649,104 @@ fun SettingsScreen(
                                         containerColor = RezkaUiPalette.Background,
                                         labelColor = RezkaUiPalette.TextSecondary,
                                         selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = Color.White
+                                        selectedLabelColor = onAccentColor
+                                    ),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                                    )
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+                        Text(
+                            text = "Шаг перемотки двойным тапом",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RezkaUiPalette.TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            seekStepOptions.forEach { seconds ->
+                                val selected = state.settings.seekStepSeconds == seconds
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setSeekStepSeconds(seconds) },
+                                    label = { Text("$seconds с", style = MaterialTheme.typography.labelMedium) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = RezkaUiPalette.Background,
+                                        labelColor = RezkaUiPalette.TextSecondary,
+                                        selectedContainerColor = RezkaUiPalette.Accent,
+                                        selectedLabelColor = onAccentColor
+                                    ),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                                    )
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+                        Text(
+                            text = "Размер субтитров",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RezkaUiPalette.TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            subtitleSizeOptions.forEach { (scale, label) ->
+                                val selected = abs(state.settings.subtitleTextScale - scale) < 0.01f
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setSubtitleTextScale(scale) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = RezkaUiPalette.Background,
+                                        labelColor = RezkaUiPalette.TextSecondary,
+                                        selectedContainerColor = RezkaUiPalette.Accent,
+                                        selectedLabelColor = onAccentColor
+                                    ),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                                    )
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = "Фон субтитров",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = RezkaUiPalette.TextPrimary,
+                            fontWeight = FontWeight.Medium
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            subtitleBgOpacityOptions.forEach { (opacity, label) ->
+                                val selected = abs(state.settings.subtitleBgOpacity - opacity) < 0.03f
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { viewModel.setSubtitleBgOpacity(opacity) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = RezkaUiPalette.Background,
+                                        labelColor = RezkaUiPalette.TextSecondary,
+                                        selectedContainerColor = RezkaUiPalette.Accent,
+                                        selectedLabelColor = onAccentColor
                                     ),
                                     border = BorderStroke(
                                         1.dp,
@@ -521,7 +823,7 @@ fun SettingsScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = RezkaUiPalette.Accent,
-                                    contentColor = Color.White
+                                    contentColor = onAccentColor
                                 )
                             ) {
                                 Text("Сохранить", fontSize = 12.sp)
@@ -548,6 +850,111 @@ fun SettingsScreen(
                     }
                 }
 
+                // UPDATES & ABOUT SECTION
+                item(key = "section_updates") {
+                    SettingsCard(title = "Обновления и о приложении") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "RezkaFlow v${BuildConfig.VERSION_NAME}",
+                                    color = RezkaUiPalette.TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = "Проверка релизов на GitHub",
+                                    fontSize = 11.sp,
+                                    color = RezkaUiPalette.TextSecondary
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = viewModel::checkForUpdates,
+                            enabled = !state.isCheckingUpdate && !state.isDownloadingUpdate,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, RezkaUiPalette.Border)
+                        ) {
+                            if (state.isCheckingUpdate) {
+                                CircularProgressIndicator(
+                                    color = RezkaUiPalette.Accent,
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Проверка...", color = RezkaUiPalette.TextPrimary)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = RezkaUiPalette.TextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Проверить обновления", color = RezkaUiPalette.TextPrimary)
+                            }
+                        }
+
+                        if (!state.updateError.isNullOrBlank()) {
+                            Text(
+                                text = state.updateError.orEmpty(),
+                                color = Color(0xFFFF6B6B),
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        val info = state.updateInfo
+                        if (state.updateCheckedOnce && info != null && !info.isNewer && state.updateError == null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = RezkaUiPalette.Success,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "У вас установлена актуальная версия",
+                                    color = RezkaUiPalette.Success,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+
+                        if (info != null && info.isNewer) {
+                            UpdateAvailableCard(
+                                info = info,
+                                isDownloading = state.isDownloadingUpdate,
+                                downloadProgress = state.updateDownloadProgress,
+                                isDownloaded = state.downloadedUpdateFile?.exists() == true,
+                                onAccentColor = onAccentColor,
+                                onDownloadAndInstall = { viewModel.downloadAndInstallUpdate(context) },
+                                onOpenGitHub = {
+                                    val opened = runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    }.isSuccess
+                                    if (!opened) {
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar("Не удалось открыть ссылку на GitHub")
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
                 item(key = "bottom_space") {
                     Spacer(modifier = Modifier.height(16.dp))
                 }
@@ -567,6 +974,185 @@ fun SettingsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun UpdateAvailableCard(
+    info: AppUpdateInfo,
+    isDownloading: Boolean,
+    downloadProgress: Int,
+    isDownloaded: Boolean,
+    onAccentColor: Color,
+    onDownloadAndInstall: () -> Unit,
+    onOpenGitHub: () -> Unit
+) {
+    val versionBadge = info.tagName.ifBlank { "v${info.latestVersion}" }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(RezkaUiPalette.Background)
+            .border(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Доступно обновление",
+                    color = RezkaUiPalette.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RezkaUiPalette.Accent)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = versionBadge,
+                    color = onAccentColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+
+        if (info.apkSizeBytes > 0L) {
+            Text(
+                text = "Размер APK: ${formatApkSize(info.apkSizeBytes)}",
+                color = RezkaUiPalette.TextSecondary,
+                fontSize = 11.sp
+            )
+        }
+
+        if (info.releaseNotes.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 160.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(RezkaUiPalette.Elevated)
+                    .padding(10.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = info.releaseNotes.trim(),
+                    color = RezkaUiPalette.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+
+        if (isDownloading) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Загрузка обновления...",
+                        color = RezkaUiPalette.TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = "$downloadProgress%",
+                        color = RezkaUiPalette.Accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (downloadProgress > 0) {
+                    LinearProgressIndicator(
+                        progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = RezkaUiPalette.Accent,
+                        trackColor = RezkaUiPalette.Elevated
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = RezkaUiPalette.Accent,
+                        trackColor = RezkaUiPalette.Elevated
+                    )
+                }
+            }
+        }
+
+        if (!info.apkDownloadUrl.isNullOrBlank()) {
+            Button(
+                onClick = onDownloadAndInstall,
+                enabled = !isDownloading,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RezkaUiPalette.Accent,
+                    contentColor = onAccentColor
+                )
+            ) {
+                Icon(
+                    imageVector = if (isDownloaded) Icons.Rounded.SystemUpdate else Icons.Rounded.Download,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = when {
+                        isDownloading -> "Загрузка $downloadProgress%"
+                        isDownloaded -> "Установить обновление"
+                        else -> "Скачать и установить"
+                    },
+                    fontSize = 13.sp
+                )
+            }
+        }
+
+        if (info.htmlUrl.isNotBlank()) {
+            OutlinedButton(
+                onClick = onOpenGitHub,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, RezkaUiPalette.Border)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.TextPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Открыть на GitHub", color = RezkaUiPalette.TextPrimary, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+private fun formatApkSize(bytes: Long): String {
+    val mb = bytes / (1024.0 * 1024.0)
+    return String.format(Locale.US, "%.1f МБ", mb)
 }
 
 @Composable
@@ -633,7 +1219,7 @@ private fun SettingsSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
+                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                 checkedTrackColor = RezkaUiPalette.Accent,
                 uncheckedThumbColor = RezkaUiPalette.TextSecondary,
                 uncheckedTrackColor = RezkaUiPalette.Elevated,

@@ -12,6 +12,9 @@
 # Keep PlayerLaunchArgs
 -keep class com.rezkamodern.player.PlayerLaunchArgs { *; }
 
+# Keep AppUpdater
+-keep class com.rezkamodern.data.update.** { *; }
+
 # Keep OkHttp / Okio / Jsoup / annotations warnings quiet
 -dontwarn okhttp3.**
 -dontwarn okio.**

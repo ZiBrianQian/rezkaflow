@@ -14,6 +14,7 @@ import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.WatchProgressInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
@@ -180,6 +181,39 @@ class DownloadManagerFacade(
             )
         }
         downloadDao.deleteById(taskId)
+    }
+
+    suspend fun pauseAll() = withContext(Dispatchers.IO) {
+        val pending = runCatching { downloadDao.getPendingOrActive() }.getOrElse { emptyList() }
+        downloadDao.pauseAllStaleActive("Приостановлено пользователем")
+        DownloadForegroundService.pauseAll(context)
+        runCatching {
+            val manager = NotificationManagerCompat.from(context)
+            pending.forEach { entity ->
+                manager.cancel(DownloadWorker.notificationIdFor(entity.id))
+            }
+        }
+    }
+
+    suspend fun resumeAll() = withContext(Dispatchers.IO) {
+        val all = downloadDao.observeAll().first()
+        val paused = all.filter { it.status == DownloadStatus.PAUSED.name }
+        if (paused.isEmpty()) return@withContext
+        paused.forEach { entity ->
+            downloadDao.updateStatusAndSpeed(
+                id = entity.id,
+                status = DownloadStatus.QUEUED.name,
+                speedBytesPerSec = 0L,
+                errorMessage = null
+            )
+        }
+        DownloadForegroundService.start(context)
+    }
+
+    suspend fun deleteTasks(taskIds: List<String>) = withContext(Dispatchers.IO) {
+        taskIds.distinct().forEach { taskId ->
+            cancelAndDelete(taskId)
+        }
     }
 
     suspend fun saveWatchProgress(progress: WatchProgressInfo) = withContext(Dispatchers.IO) {

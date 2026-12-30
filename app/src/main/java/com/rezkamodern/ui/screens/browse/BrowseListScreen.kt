@@ -1,0 +1,376 @@
+package com.rezkamodern.ui.screens.browse
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.rezkamodern.di.AppContainer
+import com.rezkamodern.data.repository.RezkaRepository
+import com.rezkamodern.domain.model.FilmItem
+import com.rezkamodern.ui.components.EmptyState
+import com.rezkamodern.ui.components.ErrorState
+import com.rezkamodern.ui.components.FilmCard
+import com.rezkamodern.ui.components.ShimmerFilmGrid
+import com.rezkamodern.ui.navigation.RezkaUiPalette
+import com.rezkamodern.ui.navigation.adaptiveGridColumns
+import com.rezkamodern.ui.navigation.singleViewModelFactory
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+private data class BrowseUiState(
+    val films: List<FilmItem> = emptyList(),
+    val page: Int = 1,
+    val isInitialLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = true,
+    val errorMessage: String? = null
+)
+
+private class BrowseListViewModel(
+    private val browseUrl: String,
+    private val repository: RezkaRepository
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(BrowseUiState())
+    val uiState: StateFlow<BrowseUiState> = _uiState.asStateFlow()
+
+    private var loadJob: Job? = null
+
+    init {
+        loadPage(reset = true, isRefresh = false)
+    }
+
+    fun refresh() {
+        loadPage(reset = true, isRefresh = true)
+    }
+
+    fun retry() {
+        loadPage(reset = true, isRefresh = false)
+    }
+
+    fun loadMore() {
+        val state = _uiState.value
+        if (state.isInitialLoading || state.isRefreshing || state.isLoadingMore || !state.hasMore) return
+        if (state.films.isEmpty()) return
+        loadPage(reset = false, isRefresh = false)
+    }
+
+    private fun loadPage(reset: Boolean, isRefresh: Boolean) {
+        if (browseUrl.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isInitialLoading = false,
+                    isRefreshing = false,
+                    isLoadingMore = false,
+                    hasMore = false,
+                    errorMessage = "Некорректный адрес раздела"
+                )
+            }
+            return
+        }
+
+        loadJob?.cancel()
+        val targetPage = if (reset) 1 else _uiState.value.page + 1
+
+        loadJob = viewModelScope.launch {
+            _uiState.update {
+                if (reset) {
+                    it.copy(
+                        isInitialLoading = !isRefresh && it.films.isEmpty(),
+                        isRefreshing = isRefresh,
+                        isLoadingMore = false,
+                        errorMessage = null,
+                        hasMore = true
+                    )
+                } else {
+                    it.copy(isLoadingMore = true, errorMessage = null)
+                }
+            }
+
+            val result = repository.getPersonFilms(browseUrl, targetPage)
+            result.fold(
+                onSuccess = { incoming ->
+                    _uiState.update { current ->
+                        val uniqueIncoming = if (reset) {
+                            incoming
+                        } else {
+                            val seen = current.films.map { it.url }.toHashSet()
+                            incoming.filter { it.url !in seen }
+                        }
+                        val merged = if (reset) incoming else current.films + uniqueIncoming
+                        current.copy(
+                            films = merged,
+                            page = targetPage,
+                            isInitialLoading = false,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            hasMore = uniqueIncoming.isNotEmpty(),
+                            errorMessage = null
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { current ->
+                        current.copy(
+                            isInitialLoading = false,
+                            isRefreshing = false,
+                            isLoadingMore = false,
+                            errorMessage = if (reset) {
+                                error.message ?: "Не удалось загрузить список. Проверьте подключение."
+                            } else {
+                                null
+                            },
+                            hasMore = if (!reset) false else current.hasMore
+                        )
+                    }
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BrowseListScreen(
+    title: String,
+    browseUrl: String,
+    container: AppContainer,
+    onBack: () -> Unit,
+    onFilmClick: (String) -> Unit
+) {
+    val viewModel: BrowseListViewModel = viewModel(
+        key = browseUrl,
+        factory = singleViewModelFactory {
+            BrowseListViewModel(
+                browseUrl = browseUrl,
+                repository = container.repository
+            )
+        }
+    )
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val columns = adaptiveGridColumns(LocalConfiguration.current.screenWidthDp)
+    val gridState = rememberLazyGridState()
+    val coroutineScope = rememberCoroutineScope()
+
+    val showScrollToTop by remember {
+        derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
+    }
+
+    LaunchedEffect(gridState, columns) {
+        snapshotFlow {
+            val layoutInfo = gridState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            if (totalItems > 0 && lastVisible >= totalItems - (columns * 2)) totalItems else null
+        }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect {
+                viewModel.loadMore()
+            }
+    }
+
+    Scaffold(
+        containerColor = RezkaUiPalette.Background,
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = title.ifBlank { "Обзор" },
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Назад"
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = RezkaUiPalette.Surface,
+                        titleContentColor = RezkaUiPalette.TextPrimary,
+                        navigationIconContentColor = RezkaUiPalette.TextPrimary
+                    )
+                )
+                HorizontalDivider(color = RezkaUiPalette.Border, thickness = 0.5.dp)
+            }
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            PullToRefreshBox(
+                isRefreshing = uiState.isRefreshing,
+                onRefresh = viewModel::refresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(columns),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 12.dp,
+                        end = 12.dp,
+                        top = 12.dp,
+                        bottom = 24.dp
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    when {
+                        uiState.isInitialLoading -> {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "browse_shimmer") {
+                                ShimmerFilmGrid(
+                                    columns = columns,
+                                    itemCount = columns * 4,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+
+                        uiState.errorMessage != null && uiState.films.isEmpty() -> {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "browse_error") {
+                                ErrorState(
+                                    message = uiState.errorMessage.orEmpty(),
+                                    onRetry = viewModel::retry,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp)
+                                )
+                            }
+                        }
+
+                        uiState.films.isEmpty() -> {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "browse_empty") {
+                                EmptyState(
+                                    title = "Ничего не найдено",
+                                    subtitle = "В этом разделе пока нет доступных фильмов или сериалов",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp)
+                                )
+                            }
+                        }
+
+                        else -> {
+                            items(
+                                items = uiState.films,
+                                key = { it.url }
+                            ) { film ->
+                                FilmCard(
+                                    film = film,
+                                    onClick = { onFilmClick(film.url) }
+                                )
+                            }
+
+                            if (uiState.isLoadingMore) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "browse_more") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 18.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = RezkaUiPalette.Accent,
+                                            modifier = Modifier.size(28.dp),
+                                            strokeWidth = 2.5.dp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showScrollToTop,
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = 16.dp)
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        coroutineScope.launch {
+                            gridState.animateScrollToItem(0)
+                        }
+                    },
+                    shape = CircleShape,
+                    containerColor = RezkaUiPalette.Elevated,
+                    contentColor = RezkaUiPalette.TextPrimary,
+                    modifier = Modifier.border(1.dp, RezkaUiPalette.Border, CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Наверх"
+                    )
+                }
+            }
+        }
+    }
+}

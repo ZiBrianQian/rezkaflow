@@ -1,7 +1,11 @@
 package com.rezkamodern.player
 
+import com.rezkamodern.domain.model.EpisodeItem
+import com.rezkamodern.domain.model.OfflineEpisodeRef
+import com.rezkamodern.domain.model.SeasonItem
 import com.rezkamodern.domain.model.SubtitleTrack
 import com.rezkamodern.domain.model.VideoStream
+import com.rezkamodern.domain.model.VoiceItem
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -27,7 +31,11 @@ data class PlayerLaunchArgs(
     val nextEpisode: String? = null,
     val voiceCamrip: String = "0",
     val voiceAds: String = "0",
-    val voiceDirector: String = "0"
+    val voiceDirector: String = "0",
+    val voices: List<VoiceItem> = emptyList(),
+    val seasons: List<SeasonItem> = emptyList(),
+    val thumbnailsUrl: String? = null,
+    val offlinePlaylist: List<OfflineEpisodeRef> = emptyList()
 ) {
     fun toJson(): String {
         val obj = JSONObject()
@@ -76,6 +84,66 @@ data class PlayerLaunchArgs(
         obj.put("voiceCamrip", voiceCamrip)
         obj.put("voiceAds", voiceAds)
         obj.put("voiceDirector", voiceDirector)
+
+        val voicesArray = JSONArray()
+        voices.forEach { voice ->
+            voicesArray.put(
+                JSONObject().apply {
+                    put("id", voice.id)
+                    put("name", voice.name)
+                    put("isCamrip", voice.isCamrip)
+                    put("isAds", voice.isAds)
+                    put("isDirector", voice.isDirector)
+                    put("isPremium", voice.isPremium)
+                    put("isActive", voice.isActive)
+                }
+            )
+        }
+        obj.put("voices", voicesArray)
+
+        val seasonsArray = JSONArray()
+        seasons.forEach { seasonItem ->
+            val episodesArray = JSONArray()
+            seasonItem.episodes.forEach { ep ->
+                episodesArray.put(
+                    JSONObject().apply {
+                        put("seasonId", ep.seasonId)
+                        put("episodeId", ep.episodeId)
+                        put("title", ep.title)
+                    }
+                )
+            }
+            seasonsArray.put(
+                JSONObject().apply {
+                    put("seasonId", seasonItem.seasonId)
+                    put("title", seasonItem.title)
+                    put("episodes", episodesArray)
+                }
+            )
+        }
+        obj.put("seasons", seasonsArray)
+
+        obj.putNullable("thumbnailsUrl", thumbnailsUrl)
+
+        val offlineArray = JSONArray()
+        offlinePlaylist.forEach { ref ->
+            offlineArray.put(
+                JSONObject().apply {
+                    put("taskId", ref.taskId)
+                    putNullable("season", ref.season)
+                    putNullable("episode", ref.episode)
+                    put("voiceId", ref.voiceId)
+                    put("voiceName", ref.voiceName)
+                    put("quality", ref.quality)
+                    put("localUri", ref.localUri)
+                    put("isHls", ref.isHls)
+                    putNullable("subtitleLocalPath", ref.subtitleLocalPath)
+                    putNullable("subtitleLang", ref.subtitleLang)
+                }
+            )
+        }
+        obj.put("offlinePlaylist", offlineArray)
+
         return obj.toString()
     }
 
@@ -114,6 +182,84 @@ data class PlayerLaunchArgs(
                 }
             }
 
+            val voices = mutableListOf<VoiceItem>()
+            val voicesArray = obj.optJSONArray("voices")
+            if (voicesArray != null) {
+                for (i in 0 until voicesArray.length()) {
+                    val item = voicesArray.optJSONObject(i) ?: continue
+                    val id = item.optString("id", "")
+                    if (id.isEmpty()) continue
+                    voices.add(
+                        VoiceItem(
+                            id = id,
+                            name = item.optString("name", ""),
+                            isCamrip = item.optString("isCamrip", "0"),
+                            isAds = item.optString("isAds", "0"),
+                            isDirector = item.optString("isDirector", "0"),
+                            isPremium = item.optBoolean("isPremium", false),
+                            isActive = item.optBoolean("isActive", false)
+                        )
+                    )
+                }
+            }
+
+            val seasons = mutableListOf<SeasonItem>()
+            val seasonsArray = obj.optJSONArray("seasons")
+            if (seasonsArray != null) {
+                for (i in 0 until seasonsArray.length()) {
+                    val sObj = seasonsArray.optJSONObject(i) ?: continue
+                    val seasonId = sObj.optString("seasonId", "")
+                    if (seasonId.isEmpty()) continue
+                    val episodes = mutableListOf<EpisodeItem>()
+                    val epArray = sObj.optJSONArray("episodes")
+                    if (epArray != null) {
+                        for (j in 0 until epArray.length()) {
+                            val epObj = epArray.optJSONObject(j) ?: continue
+                            val episodeId = epObj.optString("episodeId", "")
+                            if (episodeId.isEmpty()) continue
+                            episodes.add(
+                                EpisodeItem(
+                                    seasonId = epObj.optString("seasonId", seasonId),
+                                    episodeId = episodeId,
+                                    title = epObj.optString("title", "")
+                                )
+                            )
+                        }
+                    }
+                    seasons.add(
+                        SeasonItem(
+                            seasonId = seasonId,
+                            title = sObj.optString("title", ""),
+                            episodes = episodes
+                        )
+                    )
+                }
+            }
+
+            val offlinePlaylist = mutableListOf<OfflineEpisodeRef>()
+            val offlineArray = obj.optJSONArray("offlinePlaylist")
+            if (offlineArray != null) {
+                for (i in 0 until offlineArray.length()) {
+                    val item = offlineArray.optJSONObject(i) ?: continue
+                    val localUri = item.optString("localUri", "")
+                    if (localUri.isEmpty()) continue
+                    offlinePlaylist.add(
+                        OfflineEpisodeRef(
+                            taskId = item.optString("taskId", ""),
+                            season = item.optNullableString("season"),
+                            episode = item.optNullableString("episode"),
+                            voiceId = item.optString("voiceId", ""),
+                            voiceName = item.optString("voiceName", ""),
+                            quality = item.optString("quality", ""),
+                            localUri = localUri,
+                            isHls = item.optBoolean("isHls", false),
+                            subtitleLocalPath = item.optNullableString("subtitleLocalPath"),
+                            subtitleLang = item.optNullableString("subtitleLang")
+                        )
+                    )
+                }
+            }
+
             return PlayerLaunchArgs(
                 filmId = obj.optInt("filmId", 0),
                 filmUrl = obj.optString("filmUrl", ""),
@@ -136,7 +282,11 @@ data class PlayerLaunchArgs(
                 nextEpisode = obj.optNullableString("nextEpisode"),
                 voiceCamrip = obj.optString("voiceCamrip", "0"),
                 voiceAds = obj.optString("voiceAds", "0"),
-                voiceDirector = obj.optString("voiceDirector", "0")
+                voiceDirector = obj.optString("voiceDirector", "0"),
+                voices = voices,
+                seasons = seasons,
+                thumbnailsUrl = obj.optNullableString("thumbnailsUrl"),
+                offlinePlaylist = offlinePlaylist
             )
         }
     }

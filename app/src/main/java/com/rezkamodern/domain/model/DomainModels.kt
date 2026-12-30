@@ -205,7 +205,56 @@ data class FilmDetails(
     val schedule: List<ScheduleGroup> = emptyList(),
     val collection: List<CollectionItem> = emptyList(),
     val related: List<FilmItem> = emptyList(),
-    val bookmarks: List<BookmarkCategory> = emptyList()
+    val bookmarks: List<BookmarkCategory> = emptyList(),
+    val genreLinks: List<GenreOption> = emptyList(),
+    val defaultThumbnailsUrl: String? = null
+)
+
+enum class AccentColorPreset(
+    val key: String,
+    val label: String,
+    val colorHex: Long
+) {
+    RED("red", "Красный", 0xFFE53935),
+    GOLD("gold", "Золотой", 0xFFF5B400),
+    BLUE("blue", "Синий", 0xFF3B82F6),
+    PURPLE("purple", "Фиолетовый", 0xFF8B5CF6),
+    EMERALD("emerald", "Изумруд", 0xFF10B981),
+    DYNAMIC("dynamic", "Material You", 0xFFE53935);
+
+    companion object {
+        fun fromKey(key: String): AccentColorPreset =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: RED
+    }
+}
+
+data class SubtitleStyleSettings(
+    val textScale: Float = 1.0f,
+    val bgOpacity: Float = 0.68f,
+    val bottomPaddingFraction: Float = 0.08f
+)
+
+data class OfflineEpisodeRef(
+    val taskId: String,
+    val season: String?,
+    val episode: String?,
+    val voiceId: String,
+    val voiceName: String,
+    val quality: String,
+    val localUri: String,
+    val isHls: Boolean,
+    val subtitleLocalPath: String?,
+    val subtitleLang: String?
+)
+
+data class AppUpdateInfo(
+    val latestVersion: String,
+    val tagName: String,
+    val releaseNotes: String,
+    val htmlUrl: String,
+    val apkDownloadUrl: String?,
+    val apkSizeBytes: Long,
+    val isNewer: Boolean
 )
 
 enum class DownloadStatus {

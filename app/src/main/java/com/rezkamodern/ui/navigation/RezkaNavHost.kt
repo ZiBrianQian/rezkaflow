@@ -80,12 +80,14 @@ import com.rezkamodern.di.AppContainer
 import com.rezkamodern.domain.model.DownloadStatus
 import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.VideoStream
+import com.rezkamodern.ui.screens.browse.BrowseListScreen
 import com.rezkamodern.ui.screens.detail.FilmDetailScreen
 import com.rezkamodern.ui.screens.downloads.DownloadsScreen
 import com.rezkamodern.ui.screens.home.HomeScreen
 import com.rezkamodern.ui.screens.library.LibraryScreen
 import com.rezkamodern.ui.screens.search.SearchScreen
 import com.rezkamodern.ui.screens.settings.SettingsScreen
+import com.rezkamodern.ui.theme.RezkaColors
 import java.util.Locale
 
 internal object NavRoutes {
@@ -95,8 +97,11 @@ internal object NavRoutes {
     const val DOWNLOADS = "downloads"
     const val SETTINGS = "settings"
     const val DETAIL_PATTERN = "detail?url={url}"
+    const val BROWSE_PATTERN = "browse?title={title}&url={url}"
 
     fun detail(filmUrl: String): String = "detail?url=${Uri.encode(filmUrl)}"
+    fun browse(title: String, url: String): String =
+        "browse?title=${Uri.encode(title)}&url=${Uri.encode(url)}"
 }
 
 private data class TopLevelDestination(
@@ -134,11 +139,11 @@ private val topLevelDestinations = listOf(
 )
 
 internal object RezkaUiPalette {
-    val Background = Color(0xFF0E1015)
-    val Surface = Color(0xFF171A21)
-    val Elevated = Color(0xFF202530)
-    val Border = Color(0xFF2A303D)
-    val Accent = Color(0xFFE53935)
+    val Background: Color get() = RezkaColors.Background
+    val Surface: Color get() = RezkaColors.Surface
+    val Elevated: Color get() = RezkaColors.SurfaceElevated
+    val Border: Color get() = RezkaColors.Border
+    val Accent: Color get() = RezkaColors.AccentRed
     val TextPrimary = Color(0xFFF5F6FA)
     val TextSecondary = Color(0xFF9CA3B4)
     val Gold = Color(0xFFF5B400)
@@ -300,7 +305,9 @@ internal fun <VM : ViewModel> singleViewModelFactory(
 fun RezkaNavHost(
     container: AppContainer,
     pendingRoute: String? = null,
-    onPendingRouteConsumed: () -> Unit = {}
+    onPendingRouteConsumed: () -> Unit = {},
+    pendingFilmUrl: String? = null,
+    onPendingFilmUrlConsumed: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -342,6 +349,12 @@ fun RezkaNavHost(
         }
     }
 
+    val openBrowse: (String, String) -> Unit = { title, url ->
+        if (url.isNotBlank()) {
+            navController.navigate(NavRoutes.browse(title, url))
+        }
+    }
+
     val openSettings: () -> Unit = {
         navController.navigate(NavRoutes.SETTINGS) {
             launchSingleTop = true
@@ -354,6 +367,16 @@ fun RezkaNavHost(
             onPendingRouteConsumed()
         } else if (!pendingRoute.isNullOrBlank()) {
             onPendingRouteConsumed()
+        }
+    }
+
+    LaunchedEffect(pendingFilmUrl) {
+        val target = pendingFilmUrl
+        if (!target.isNullOrBlank()) {
+            navController.navigate(NavRoutes.detail(target)) {
+                launchSingleTop = true
+            }
+            onPendingFilmUrlConsumed()
         }
     }
 
@@ -380,6 +403,7 @@ fun RezkaNavHost(
                         container = container,
                         bottomBarShown = false,
                         onOpenDetail = openDetail,
+                        onOpenBrowse = openBrowse,
                         onOpenDownloads = openDownloads,
                         onOpenSettings = openSettings,
                         onBack = { navController.popBackStack() }
@@ -434,6 +458,7 @@ fun RezkaNavHost(
                     container = container,
                     bottomBarShown = isTopLevelRoute,
                     onOpenDetail = openDetail,
+                    onOpenBrowse = openBrowse,
                     onOpenDownloads = openDownloads,
                     onOpenSettings = openSettings,
                     onBack = { navController.popBackStack() }
@@ -680,6 +705,7 @@ private fun RezkaNavGraph(
     container: AppContainer,
     bottomBarShown: Boolean,
     onOpenDetail: (String) -> Unit,
+    onOpenBrowse: (String, String) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
     onBack: () -> Unit
@@ -735,7 +761,31 @@ private fun RezkaNavGraph(
                 onBack = onBack,
                 onFilmClick = onOpenDetail,
                 onOpenDownloads = onOpenDownloads,
-                onOpenSettings = onOpenSettings
+                onOpenSettings = onOpenSettings,
+                onOpenBrowse = onOpenBrowse
+            )
+        }
+        composable(
+            route = NavRoutes.BROWSE_PATTERN,
+            arguments = listOf(
+                navArgument("title") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("url") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { entry ->
+            val encodedTitle = entry.arguments?.getString("title").orEmpty()
+            val encodedUrl = entry.arguments?.getString("url").orEmpty()
+            BrowseListScreen(
+                title = Uri.decode(encodedTitle),
+                browseUrl = Uri.decode(encodedUrl),
+                container = container,
+                onBack = onBack,
+                onFilmClick = onOpenDetail
             )
         }
         composable(NavRoutes.SETTINGS) {

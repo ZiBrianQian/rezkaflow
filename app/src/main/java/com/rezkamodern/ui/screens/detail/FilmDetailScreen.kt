@@ -4,10 +4,14 @@ import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,11 +85,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -113,6 +121,9 @@ import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
 import com.rezkamodern.ui.navigation.formatDurationMs
 import com.rezkamodern.ui.navigation.singleViewModelFactory
+import com.rezkamodern.ui.theme.PosterColorExtractor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -122,7 +133,8 @@ fun FilmDetailScreen(
     onBack: () -> Unit,
     onFilmClick: (String) -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenBrowse: (String, String) -> Unit = { _, _ -> }
 ) {
     val viewModel: FilmDetailViewModel = viewModel(
         key = "detail_$filmUrl",
@@ -138,6 +150,7 @@ fun FilmDetailScreen(
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -244,15 +257,31 @@ fun FilmDetailScreen(
                                 tint = RezkaUiPalette.TextPrimary
                             )
                         }
-                        ErrorState(
-                            message = state.errorMessage ?: "Ошибка загрузки",
-                            onRetry = { viewModel.loadDetails(forceRefresh = true) },
-                            secondaryActionLabel = "Сменить зеркало",
-                            onSecondaryAction = onOpenSettings,
+                        Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(24.dp)
-                        )
+                                .padding(horizontal = 24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            ErrorState(
+                                message = state.errorMessage ?: "Ошибка загрузки",
+                                onRetry = { viewModel.loadDetails(forceRefresh = true) },
+                                secondaryActionLabel = if (state.isSwitchingMirror) {
+                                    "Подбор зеркала..."
+                                } else {
+                                    "Подобрать зеркало"
+                                },
+                                onSecondaryAction = { viewModel.autoSwitchMirror() },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            TextButton(onClick = onOpenSettings) {
+                                Text(
+                                    text = "Выбрать зеркало вручную",
+                                    color = RezkaUiPalette.TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -286,6 +315,7 @@ fun FilmDetailScreen(
                                 onWatchClick = viewModel::resumePrimary,
                                 onDownloadClick = { viewModel.openStreamPicker(StreamPickerMode.DOWNLOAD) },
                                 onBookmarkClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (!state.userSettings.isLoggedIn) {
                                         onOpenSettings()
                                     } else {
@@ -326,6 +356,9 @@ fun FilmDetailScreen(
                         // Genres chips
                         if (details.genres.isNotEmpty()) {
                             item(key = "genres") {
+                                val genreLinkMap = remember(details.genreLinks) {
+                                    details.genreLinks.associateBy { it.name.trim().lowercase() }
+                                }
                                 FlowRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -334,16 +367,31 @@ fun FilmDetailScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     details.genres.forEach { genre ->
+                                        val link = genreLinkMap[genre.trim().lowercase()]
+                                        val clickable = link != null && link.url.isNotBlank()
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .background(RezkaUiPalette.Surface)
                                                 .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(8.dp))
+                                                .then(
+                                                    if (clickable) {
+                                                        Modifier.clickable {
+                                                            onOpenBrowse(link!!.name, link.url)
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
                                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                                         ) {
                                             Text(
                                                 text = genre,
-                                                color = RezkaUiPalette.TextSecondary,
+                                                color = if (clickable) {
+                                                    RezkaUiPalette.TextPrimary.copy(alpha = 0.88f)
+                                                } else {
+                                                    RezkaUiPalette.TextSecondary
+                                                },
                                                 style = MaterialTheme.typography.labelSmall
                                             )
                                         }
@@ -445,7 +493,14 @@ fun FilmDetailScreen(
                                         items = castList,
                                         key = { "${it.id}_${it.name}_${it.role}" }
                                     ) { person ->
-                                        CastCard(person = person)
+                                        CastCard(
+                                            person = person,
+                                            onClick = if (person.url.isNotBlank()) {
+                                                { onOpenBrowse(person.name, person.url) }
+                                            } else {
+                                                null
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -612,6 +667,10 @@ fun FilmDetailScreen(
                                 maybeRequestNotificationPermission()
                                 viewModel.downloadSelectedSeason()
                             },
+                            onDownloadSelectedEpisodes = { episodeIds ->
+                                maybeRequestNotificationPermission()
+                                viewModel.downloadSelectedEpisodes(episodeIds)
+                            },
                             onRetryStreams = viewModel::retryStreams,
                             onOpenDownloads = {
                                 viewModel.dismissStreamPicker()
@@ -654,6 +713,7 @@ fun FilmDetailScreen(
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .clickable(enabled = !state.isUpdatingBookmark) {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                         viewModel.toggleBookmark(cat.id)
                                                     }
                                                     .padding(vertical = 4.dp),
@@ -661,7 +721,10 @@ fun FilmDetailScreen(
                                             ) {
                                                 Checkbox(
                                                     checked = cat.isChecked,
-                                                    onCheckedChange = { viewModel.toggleBookmark(cat.id) },
+                                                    onCheckedChange = {
+                                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        viewModel.toggleBookmark(cat.id)
+                                                    },
                                                     colors = CheckboxDefaults.colors(
                                                         checkedColor = RezkaUiPalette.Accent,
                                                         uncheckedColor = RezkaUiPalette.TextSecondary
@@ -930,6 +993,32 @@ private fun HeroSection(
         else -> "Смотреть"
     }
 
+    val posterUrl = details.posterUrl.ifBlank { details.fullPosterUrl }
+    val fallbackAccent = RezkaUiPalette.Accent
+    var extractedPosterAccent by remember(posterUrl) { mutableStateOf(fallbackAccent) }
+    var extractedForUrl by remember(posterUrl) { mutableStateOf<String?>(null) }
+    var pendingBitmap by remember(posterUrl) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(posterUrl, pendingBitmap) {
+        val bitmap = pendingBitmap ?: return@LaunchedEffect
+        if (extractedForUrl == posterUrl) {
+            pendingBitmap = null
+            return@LaunchedEffect
+        }
+        val accent = withContext(Dispatchers.Default) {
+            PosterColorExtractor.extractAccentColor(bitmap, fallbackAccent)
+        }
+        extractedPosterAccent = accent
+        extractedForUrl = posterUrl
+        pendingBitmap = null
+    }
+
+    val animatedGlowColor by animateColorAsState(
+        targetValue = extractedPosterAccent,
+        animationSpec = tween(durationMillis = 650),
+        label = "heroPosterAccentGlow"
+    )
+
     Box(modifier = Modifier.fillMaxWidth()) {
         // Blurred hero backdrop
         AsyncImage(
@@ -952,6 +1041,31 @@ private fun HeroSection(
                         1f to RezkaUiPalette.Background
                     )
                 )
+        )
+        // Soft ambient glow derived from the poster's dominant accent color
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(360.dp)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0f to animatedGlowColor.copy(alpha = 0.28f),
+                            0.55f to animatedGlowColor.copy(alpha = 0.14f),
+                            1f to Color.Transparent
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                animatedGlowColor.copy(alpha = 0.30f),
+                                Color.Transparent
+                            ),
+                            center = Offset(size.width * 0.24f, size.height * 0.48f),
+                            radius = size.width * 0.85f
+                        )
+                    )
+                }
         )
 
         Column(
@@ -1053,9 +1167,17 @@ private fun HeroSection(
                 verticalAlignment = Alignment.Bottom
             ) {
                 AsyncImage(
-                    model = details.posterUrl.ifBlank { details.fullPosterUrl },
+                    model = posterUrl,
                     contentDescription = details.title,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { success ->
+                        if (extractedForUrl != posterUrl) {
+                            val bmp = (success.result.drawable as? BitmapDrawable)?.bitmap
+                            if (bmp != null) {
+                                pendingBitmap = bmp
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .width(114.dp)
                         .height(170.dp)
@@ -1257,9 +1379,16 @@ private fun CollapsibleSectionHeader(
 }
 
 @Composable
-private fun CastCard(person: PersonItem) {
+private fun CastCard(
+    person: PersonItem,
+    onClick: (() -> Unit)? = null
+) {
     Column(
-        modifier = Modifier.width(82.dp),
+        modifier = Modifier
+            .width(82.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {

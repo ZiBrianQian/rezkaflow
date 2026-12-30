@@ -30,6 +30,9 @@ import com.rezkamodern.domain.model.VoiceItem
 import com.rezkamodern.domain.model.WatchLaterItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -431,6 +434,41 @@ class RezkaRepository(
     }
 
     suspend fun pingMirror(url: String): MirrorPingResult = MirrorManager.ping(httpClient, url)
+
+    suspend fun getPersonFilms(personUrl: String, page: Int = 1): Result<List<FilmItem>> =
+        runRepoCall {
+            val settings = appSettings.getCurrent()
+            val mirror = MirrorManager.normalizeUrl(settings.mirrorUrl)
+            val resolved = ParserUtils.resolveUrl(mirror, personUrl)
+            if (resolved.isBlank()) throw IllegalArgumentException("Некорректный URL персоны")
+            val pagedUrl = appendPageSegment(resolved, page.coerceAtLeast(1))
+            val html = executeGet(pagedUrl, mirror, settings)
+            FilmsListParser.parse(html, mirror)
+        }
+
+    suspend fun findBestWorkingMirror(): MirrorPingResult? = coroutineScope {
+        val mirrors = appSettings.getCurrent().customMirrors
+            .map { MirrorManager.normalizeUrl(it) }
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (mirrors.isEmpty()) return@coroutineScope null
+        mirrors
+            .map { mirror ->
+                async(Dispatchers.IO) {
+                    try {
+                        pingMirror(mirror)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            }
+            .awaitAll()
+            .filterNotNull()
+            .filter { it.reachable }
+            .minByOrNull { it.latencyMs }
+    }
 
     suspend fun getRequestHeaders(): Map<String, String> {
         val settings = appSettings.getCurrent()

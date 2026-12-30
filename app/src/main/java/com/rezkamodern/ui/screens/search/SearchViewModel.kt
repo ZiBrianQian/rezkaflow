@@ -4,18 +4,30 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rezkamodern.data.download.DownloadManagerFacade
 import com.rezkamodern.data.repository.RezkaRepository
+import com.rezkamodern.domain.model.DownloadStatus
+import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.FilmItem
+import com.rezkamodern.domain.model.FilmType
+import com.rezkamodern.ui.navigation.buildWatchProgressKey
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+enum class SearchSort(val displayName: String) {
+    RELEVANCE("Релевантность"),
+    YEAR_DESC("Год ↓"),
+    RATING_KP_DESC("Рейтинг КП ↓")
+}
 
 data class SearchUiState(
     val query: String = "",
@@ -23,6 +35,8 @@ data class SearchUiState(
     val suggestions: List<FilmItem> = emptyList(),
     val isLoadingSuggestions: Boolean = false,
     val results: List<FilmItem> = emptyList(),
+    val selectedType: FilmType = FilmType.ALL,
+    val selectedSort: SearchSort = SearchSort.RELEVANCE,
     val page: Int = 1,
     val hasMore: Boolean = false,
     val isSearching: Boolean = false,
@@ -30,7 +44,36 @@ data class SearchUiState(
     val isLoadingMore: Boolean = false,
     val hasSubmittedSearch: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    val displayedResults: List<FilmItem>
+        get() = filterAndSortSearchResults(results, selectedType, selectedSort)
+}
+
+internal fun filterAndSortSearchResults(
+    results: List<FilmItem>,
+    selectedType: FilmType,
+    selectedSort: SearchSort
+): List<FilmItem> {
+    val filtered = if (selectedType == FilmType.ALL) {
+        results
+    } else {
+        results.filter { it.type == selectedType }
+    }
+    return when (selectedSort) {
+        SearchSort.RELEVANCE -> filtered
+        SearchSort.YEAR_DESC -> filtered.sortedByDescending { parseNumericYear(it.year) }
+        SearchSort.RATING_KP_DESC -> filtered.sortedByDescending { parseNumericRating(it.ratingKp) }
+    }
+}
+
+private val YEAR_REGEX = Regex("\\d{4}")
+private val RATING_REGEX = Regex("\\d+(?:\\.\\d+)?")
+
+private fun parseNumericYear(raw: String): Int =
+    YEAR_REGEX.find(raw)?.value?.toIntOrNull() ?: 0
+
+private fun parseNumericRating(raw: String): Float =
+    RATING_REGEX.find(raw.replace(',', '.'))?.value?.toFloatOrNull() ?: 0f
 
 @OptIn(FlowPreview::class)
 class SearchViewModel(
@@ -43,6 +86,38 @@ class SearchViewModel(
 
     val searchHistory: StateFlow<List<String>> = downloadFacade.searchHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val completedDownloads: StateFlow<List<DownloadTaskInfo>> = downloadFacade.downloadsFlow
+        .map { list ->
+            list.filter { dl ->
+                dl.status == DownloadStatus.COMPLETED &&
+                    (!dl.contentUri.isNullOrBlank() || !dl.localFilePath.isNullOrBlank())
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val offlineMatches: StateFlow<List<DownloadTaskInfo>> = combine(
+        _uiState.map { it.query.trim() }.distinctUntilChanged(),
+        completedDownloads
+    ) { query, downloads ->
+        if (query.length < 2) {
+            emptyList()
+        } else {
+            downloads
+                .filter { dl ->
+                    dl.filmTitle.contains(query, ignoreCase = true) ||
+                        dl.voiceName.contains(query, ignoreCase = true)
+                }
+                .sortedWith(
+                    compareBy<DownloadTaskInfo>(
+                        { it.filmTitle.lowercase() },
+                        { it.season?.toIntOrNull() ?: Int.MAX_VALUE },
+                        { it.episode?.toIntOrNull() ?: Int.MAX_VALUE },
+                        { -it.createdAt }
+                    )
+                )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val queryInputFlow = MutableStateFlow("")
     private var quickSearchJob: Job? = null
@@ -80,6 +155,14 @@ class SearchViewModel(
             )
         }
         queryInputFlow.value = newQuery
+    }
+
+    fun selectType(type: FilmType) {
+        _uiState.update { it.copy(selectedType = type) }
+    }
+
+    fun selectSort(sort: SearchSort) {
+        _uiState.update { it.copy(selectedSort = sort) }
     }
 
     fun clearQuery() {
@@ -129,6 +212,11 @@ class SearchViewModel(
             state.isLoadingMore || !state.hasMore || state.submittedQuery.isBlank()
         ) return
         runFullSearch(query = state.submittedQuery, reset = false, isRefresh = false)
+    }
+
+    suspend fun getSavedPositionMs(task: DownloadTaskInfo): Long {
+        val key = buildWatchProgressKey(task.filmId, task.voiceId, task.season, task.episode)
+        return downloadFacade.getWatchProgress(key)?.positionMs ?: 0L
     }
 
     fun removeHistoryItem(query: String) {

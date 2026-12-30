@@ -10,6 +10,7 @@ import com.rezkamodern.domain.model.BookmarkCategory
 import com.rezkamodern.domain.model.CommentItem
 import com.rezkamodern.domain.model.DownloadRequest
 import com.rezkamodern.domain.model.DownloadTaskInfo
+import com.rezkamodern.domain.model.EpisodeItem
 import com.rezkamodern.domain.model.FilmDetails
 import com.rezkamodern.domain.model.SeasonItem
 import com.rezkamodern.domain.model.SubtitleTrack
@@ -19,6 +20,7 @@ import com.rezkamodern.domain.model.WatchProgressInfo
 import com.rezkamodern.player.PlayerLaunchArgs
 import com.rezkamodern.ui.navigation.buildWatchProgressKey
 import com.rezkamodern.ui.navigation.pickPreferredStream
+import com.rezkamodern.ui.screens.downloads.buildOfflinePlaylist
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +41,7 @@ enum class StreamPickerMode {
 data class FilmDetailUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
+    val isSwitchingMirror: Boolean = false,
     val details: FilmDetails? = null,
     val userSettings: UserSettings = UserSettings(),
     val latestProgress: WatchProgressInfo? = null,
@@ -52,6 +55,7 @@ data class FilmDetailUiState(
     val isSeasonsLoading: Boolean = false,
     val streams: List<VideoStream> = emptyList(),
     val subtitles: List<SubtitleTrack> = emptyList(),
+    val thumbnailsUrl: String? = null,
     val selectedQuality: String? = null,
     val selectedSubtitle: SubtitleTrack? = null,
     val isStreamsLoading: Boolean = false,
@@ -149,6 +153,7 @@ class FilmDetailViewModel(
                             selectedEpisodeId = initialEpisode,
                             streams = details.defaultStreams,
                             subtitles = details.defaultSubtitles,
+                            thumbnailsUrl = details.defaultThumbnailsUrl?.takeIf { url -> url.isNotBlank() },
                             selectedQuality = preferredStream?.quality,
                             selectedSubtitle = null,
                             bookmarks = details.bookmarks
@@ -165,6 +170,24 @@ class FilmDetailViewModel(
                     }
                 }
             )
+        }
+    }
+
+    fun autoSwitchMirror() {
+        if (_uiState.value.isSwitchingMirror) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSwitchingMirror = true) }
+            val best = repository.findBestWorkingMirror()
+            if (best != null && best.url.isNotBlank()) {
+                appSettings.setMirrorUrl(best.url)
+                repository.clearCache()
+                _uiState.update { it.copy(isSwitchingMirror = false) }
+                _events.emit(DetailEvent.ShowMessage("Выбрано зеркало: ${best.url}"))
+                loadDetails(forceRefresh = true)
+            } else {
+                _uiState.update { it.copy(isSwitchingMirror = false) }
+                _events.emit(DetailEvent.ShowMessage("Рабочее зеркало не найдено. Выберите вручную в настройках."))
+            }
         }
     }
 
@@ -362,6 +385,7 @@ class FilmDetailViewModel(
                             isStreamsLoading = false,
                             streams = bundle.streams,
                             subtitles = bundle.subtitles,
+                            thumbnailsUrl = bundle.thumbnailsUrl?.takeIf { url -> url.isNotBlank() } ?: it.thumbnailsUrl,
                             selectedQuality = chosen?.quality,
                             selectedSubtitle = chosenSub,
                             streamError = if (bundle.streams.isEmpty()) {
@@ -418,6 +442,7 @@ class FilmDetailViewModel(
             val key = buildWatchProgressKey(details.id, voice.id, seasonId, episodeId)
             val savedProgress = downloadFacade.getWatchProgress(key)
             val (nextSeason, nextEpisode) = findNextEpisode(state.seasons, seasonId, episodeId)
+            val offlinePlaylist = buildOfflinePlaylist(state.filmDownloads)
 
             val args = PlayerLaunchArgs(
                 filmId = details.id,
@@ -441,7 +466,11 @@ class FilmDetailViewModel(
                 nextEpisode = nextEpisode,
                 voiceCamrip = voice.isCamrip,
                 voiceAds = voice.isAds,
-                voiceDirector = voice.isDirector
+                voiceDirector = voice.isDirector,
+                voices = details.voices,
+                seasons = state.seasons,
+                thumbnailsUrl = state.thumbnailsUrl,
+                offlinePlaylist = offlinePlaylist
             )
             _uiState.update { it.copy(pickerMode = null) }
             _events.emit(DetailEvent.OpenPlayer(args))
@@ -460,9 +489,10 @@ class FilmDetailViewModel(
             }
             if (matchingOffline != null) {
                 viewModelScope.launch {
+                    val offlinePlaylist = buildOfflinePlaylist(state.filmDownloads)
                     val args = PlayerLaunchArgs(
                         filmId = matchingOffline.filmId,
-                        filmUrl = filmUrl,
+                        filmUrl = state.details?.url ?: filmUrl,
                         filmTitle = matchingOffline.filmTitle,
                         posterUrl = matchingOffline.posterUrl,
                         voiceId = matchingOffline.voiceId,
@@ -475,7 +505,11 @@ class FilmDetailViewModel(
                         isLocalFile = true,
                         subtitleUrl = matchingOffline.subtitleLocalPath,
                         subtitleLang = matchingOffline.subtitleLang,
-                        startPositionMs = progress.positionMs
+                        startPositionMs = progress.positionMs,
+                        voices = state.details?.voices.orEmpty(),
+                        seasons = state.seasons,
+                        thumbnailsUrl = state.thumbnailsUrl,
+                        offlinePlaylist = offlinePlaylist
                     )
                     _events.emit(DetailEvent.OpenPlayer(args))
                 }
@@ -565,11 +599,13 @@ class FilmDetailViewModel(
             return
         }
         viewModelScope.launch {
+            val state = _uiState.value
             val key = buildWatchProgressKey(task.filmId, task.voiceId, task.season, task.episode)
             val savedProgress = downloadFacade.getWatchProgress(key)
+            val offlinePlaylist = buildOfflinePlaylist(state.filmDownloads)
             val args = PlayerLaunchArgs(
                 filmId = task.filmId,
-                filmUrl = filmUrl,
+                filmUrl = state.details?.url ?: filmUrl,
                 filmTitle = task.filmTitle,
                 posterUrl = task.posterUrl,
                 voiceId = task.voiceId,
@@ -582,7 +618,11 @@ class FilmDetailViewModel(
                 isLocalFile = true,
                 subtitleUrl = task.subtitleLocalPath,
                 subtitleLang = task.subtitleLang,
-                startPositionMs = savedProgress?.positionMs ?: 0L
+                startPositionMs = savedProgress?.positionMs ?: 0L,
+                voices = state.details?.voices.orEmpty(),
+                seasons = state.seasons,
+                thumbnailsUrl = state.thumbnailsUrl,
+                offlinePlaylist = offlinePlaylist
             )
             _uiState.update { it.copy(pickerMode = null) }
             _events.emit(DetailEvent.OpenPlayer(args))
@@ -591,16 +631,34 @@ class FilmDetailViewModel(
 
     fun downloadSelectedSeason() {
         val state = _uiState.value
+        val season = state.seasons.firstOrNull { it.seasonId == state.selectedSeasonId } ?: return
+        downloadEpisodesBatch(season.episodes)
+    }
+
+    fun downloadSelectedEpisodes(episodeIds: Set<String>) {
+        val state = _uiState.value
+        val season = state.seasons.firstOrNull { it.seasonId == state.selectedSeasonId } ?: return
+        val targets = season.episodes.filter { it.episodeId in episodeIds }
+        if (targets.isEmpty()) {
+            viewModelScope.launch {
+                _events.emit(DetailEvent.ShowMessage("Выберите хотя бы одну серию"))
+            }
+            return
+        }
+        downloadEpisodesBatch(targets)
+    }
+
+    private fun downloadEpisodesBatch(episodes: List<EpisodeItem>) {
+        val state = _uiState.value
         val details = state.details ?: return
         val voice = state.selectedVoice ?: return
-        val season = state.seasons.firstOrNull { it.seasonId == state.selectedSeasonId } ?: return
-        if (season.episodes.isEmpty() || state.isBatchDownloading) return
+        if (episodes.isEmpty() || state.isBatchDownloading) return
 
         val qualityPref = state.selectedQuality ?: state.userSettings.preferredQuality
 
         batchJob?.cancel()
         batchJob = viewModelScope.launch {
-            val total = season.episodes.size
+            val total = episodes.size
             _uiState.update {
                 it.copy(
                     isBatchDownloading = true,
@@ -608,7 +666,7 @@ class FilmDetailViewModel(
                 )
             }
             val requests = mutableListOf<DownloadRequest>()
-            season.episodes.forEachIndexed { idx, ep ->
+            episodes.forEachIndexed { idx, ep ->
                 _uiState.update {
                     it.copy(batchDownloadProgress = "Подготовка ${idx + 1}/$total...")
                 }
@@ -649,7 +707,7 @@ class FilmDetailViewModel(
                         pickerMode = null
                     )
                 }
-                _events.emit(DetailEvent.DownloadEnqueued("Добавлено в загрузки: ${requests.size} серий"))
+                _events.emit(DetailEvent.DownloadEnqueued("Добавлено в загрузки: ${formatEpisodeCountRu(requests.size)}"))
             } else {
                 _uiState.update {
                     it.copy(isBatchDownloading = false, batchDownloadProgress = null)
@@ -657,6 +715,18 @@ class FilmDetailViewModel(
                 _events.emit(DetailEvent.ShowMessage("Не удалось получить ссылки для серий"))
             }
         }
+    }
+
+    private fun formatEpisodeCountRu(count: Int): String {
+        val mod100 = count % 100
+        val mod10 = count % 10
+        val word = when {
+            mod100 in 11..14 -> "серий"
+            mod10 == 1 -> "серия"
+            mod10 in 2..4 -> "серии"
+            else -> "серий"
+        }
+        return "$count $word"
     }
 
     fun loadTrailer() {

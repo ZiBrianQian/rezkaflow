@@ -6,6 +6,7 @@ import com.rezkamodern.domain.model.CollectionItem
 import com.rezkamodern.domain.model.EpisodeItem
 import com.rezkamodern.domain.model.FilmDetails
 import com.rezkamodern.domain.model.FilmItem
+import com.rezkamodern.domain.model.GenreOption
 import com.rezkamodern.domain.model.PersonItem
 import com.rezkamodern.domain.model.ScheduleEntry
 import com.rezkamodern.domain.model.ScheduleGroup
@@ -54,6 +55,7 @@ object FilmDetailsParser {
         var runtime = ""
         val countries = mutableListOf<String>()
         val genres = mutableListOf<String>()
+        val genreLinks = mutableListOf<GenreOption>()
         val directors = mutableListOf<PersonItem>()
         val actors = mutableListOf<PersonItem>()
 
@@ -88,6 +90,13 @@ object FilmDetailsParser {
                         items
                     } else {
                         valueCell.text().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    }
+                    valueCell.select("a[href]").forEach { link ->
+                        val name = link.text().trim()
+                        val url = ParserUtils.resolveUrl(baseUrl, link.attr("href"))
+                        if (name.isNotEmpty() && url.isNotBlank()) {
+                            genreLinks += GenreOption(name = name, url = url)
+                        }
                     }
                 }
                 heading.contains("стран") && valueCell != null -> {
@@ -195,6 +204,7 @@ object FilmDetailsParser {
         val initCall = extractInitCdnCall(html)
         val defaultStreams: List<VideoStream>
         val defaultSubtitles: List<SubtitleTrack>
+        val defaultThumbnailsUrl: String?
         if (initCall != null) {
             val rawStreams = initCall.config.optString("streams")
                 .takeIf { it.isNotBlank() && !it.equals("false", ignoreCase = true) }
@@ -205,9 +215,14 @@ object FilmDetailsParser {
             val rawSubtitles = initCall.config.optString("subtitle")
                 .takeIf { it.isNotBlank() && !it.equals("false", ignoreCase = true) }
             defaultSubtitles = StreamDecoder.parseSubtitles(rawSubtitles)
+
+            defaultThumbnailsUrl = initCall.config.optString("thumbnails")
+                .takeIf { it.isNotBlank() && !it.equals("false", ignoreCase = true) }
+                ?.let { ParserUtils.resolveUrl(baseUrl, it) }
         } else {
             defaultStreams = emptyList()
             defaultSubtitles = emptyList()
+            defaultThumbnailsUrl = null
         }
 
         val defaultSeasons = parseSeasonsFromDocument(doc)
@@ -263,7 +278,9 @@ object FilmDetailsParser {
             schedule = schedule,
             collection = collection,
             related = related,
-            bookmarks = bookmarks
+            bookmarks = bookmarks,
+            genreLinks = genreLinks.distinctBy { it.url },
+            defaultThumbnailsUrl = defaultThumbnailsUrl
         )
     }
 

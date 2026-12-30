@@ -18,11 +18,14 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rezkamodern.RezkaApp
+import com.rezkamodern.data.prefs.UserSettings
 import com.rezkamodern.ui.theme.RezkaFlowTheme
 
 class PlayerActivity : ComponentActivity() {
@@ -44,11 +47,11 @@ class PlayerActivity : ComponentActivity() {
             return
         }
 
-        if (!isCurrentlyInPip()) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
-
         viewModel.initialize(args)
+
+        if (!isCurrentlyInPip()) {
+            applyOrientation(viewModel.uiState.value.orientationMode)
+        }
 
         onBackPressedDispatcher.addCallback(
             this,
@@ -61,9 +64,17 @@ class PlayerActivity : ComponentActivity() {
         )
 
         val supportsPip = supportsPictureInPicture()
+        val container = (application as? RezkaApp)?.container
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val settings by if (container != null) {
+                container.appSettings.settingsFlow.collectAsStateWithLifecycle(
+                    initialValue = UserSettings()
+                )
+            } else {
+                remember { mutableStateOf(UserSettings()) }
+            }
 
             LaunchedEffect(uiState.isPlaying, uiState.isBuffering) {
                 if (uiState.isPlaying || uiState.isBuffering) {
@@ -73,7 +84,10 @@ class PlayerActivity : ComponentActivity() {
                 }
             }
 
-            RezkaFlowTheme {
+            RezkaFlowTheme(
+                amoledBlack = settings.amoledBlack,
+                accentColorKey = settings.accentColorKey
+            ) {
                 PlayerScreen(
                     viewModel = viewModel,
                     isInPip = isInPipMode,
@@ -82,7 +96,10 @@ class PlayerActivity : ComponentActivity() {
                         viewModel.saveProgressNow()
                         finish()
                     },
-                    onEnterPip = { enterPip() }
+                    onEnterPip = { enterPip() },
+                    onToggleOrientation = {
+                        applyOrientation(viewModel.cycleOrientationMode())
+                    }
                 )
             }
         }
@@ -126,6 +143,20 @@ class PlayerActivity : ComponentActivity() {
         viewModel.saveProgressNow()
         if (!isCurrentlyInPip()) {
             viewModel.pause()
+        }
+    }
+
+    override fun onDestroy() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        super.onDestroy()
+    }
+
+    private fun applyOrientation(mode: OrientationMode) {
+        if (isCurrentlyInPip()) return
+        requestedOrientation = when (mode) {
+            OrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            OrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            OrientationMode.SENSOR -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         }
     }
 

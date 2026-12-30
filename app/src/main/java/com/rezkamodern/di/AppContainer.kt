@@ -6,6 +6,7 @@ import com.rezkamodern.data.local.AppDatabase
 import com.rezkamodern.data.network.HttpClientFactory
 import com.rezkamodern.data.prefs.AppSettings
 import com.rezkamodern.data.repository.RezkaRepository
+import com.rezkamodern.data.update.AppUpdater
 import okhttp3.OkHttpClient
 
 class AppContainer(context: Context) {
@@ -19,4 +20,5 @@ class AppContainer(context: Context) {
     val downloadFacade: DownloadManagerFacade by lazy {
         DownloadManagerFacade(appContext, database, appSettings)
     }
+    val appUpdater: AppUpdater by lazy { AppUpdater(downloadHttpClient) }
 }

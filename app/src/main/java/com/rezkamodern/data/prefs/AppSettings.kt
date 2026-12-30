@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -29,7 +30,12 @@ data class UserSettings(
     val cookiesHeader: String = "",
     val username: String = "",
     val userId: String = "",
-    val isLoggedIn: Boolean = false
+    val isLoggedIn: Boolean = false,
+    val amoledBlack: Boolean = false,
+    val accentColorKey: String = "red",
+    val seekStepSeconds: Int = 10,
+    val subtitleTextScale: Float = 1.0f,
+    val subtitleBgOpacity: Float = 0.68f
 )
 
 class AppSettings(context: Context) {
@@ -73,7 +79,12 @@ class AppSettings(context: Context) {
                 cookiesHeader = prefs[KEY_COOKIES_HEADER] ?: "",
                 username = prefs[KEY_USERNAME] ?: "",
                 userId = prefs[KEY_USER_ID] ?: "",
-                isLoggedIn = prefs[KEY_IS_LOGGED_IN] ?: false
+                isLoggedIn = prefs[KEY_IS_LOGGED_IN] ?: false,
+                amoledBlack = prefs[KEY_AMOLED_BLACK] ?: false,
+                accentColorKey = prefs[KEY_ACCENT_COLOR_KEY]?.takeIf { it.isNotBlank() } ?: "red",
+                seekStepSeconds = (prefs[KEY_SEEK_STEP_SECONDS] ?: 10).coerceIn(5, 30),
+                subtitleTextScale = (prefs[KEY_SUBTITLE_TEXT_SCALE] ?: 1.0f).coerceIn(0.7f, 1.6f),
+                subtitleBgOpacity = (prefs[KEY_SUBTITLE_BG_OPACITY] ?: 0.68f).coerceIn(0f, 1f)
             )
         }
 
@@ -156,6 +167,36 @@ class AppSettings(context: Context) {
         }
     }
 
+    suspend fun setAmoledBlack(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_AMOLED_BLACK] = enabled
+        }
+    }
+
+    suspend fun setAccentColorKey(key: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ACCENT_COLOR_KEY] = key.trim().ifEmpty { "red" }
+        }
+    }
+
+    suspend fun setSeekStepSeconds(seconds: Int) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SEEK_STEP_SECONDS] = seconds.coerceIn(5, 30)
+        }
+    }
+
+    suspend fun setSubtitleTextScale(scale: Float) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SUBTITLE_TEXT_SCALE] = scale.coerceIn(0.7f, 1.6f)
+        }
+    }
+
+    suspend fun setSubtitleBgOpacity(opacity: Float) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SUBTITLE_BG_OPACITY] = opacity.coerceIn(0f, 1f)
+        }
+    }
+
     suspend fun saveAuth(username: String, userId: String, cookiesHeader: String) {
         dataStore.edit { prefs ->
             prefs[KEY_USERNAME] = username.trim()
@@ -208,6 +249,11 @@ class AppSettings(context: Context) {
         private val KEY_USERNAME = stringPreferencesKey("username")
         private val KEY_USER_ID = stringPreferencesKey("user_id")
         private val KEY_IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
+        private val KEY_AMOLED_BLACK = booleanPreferencesKey("amoled_black")
+        private val KEY_ACCENT_COLOR_KEY = stringPreferencesKey("accent_color_key")
+        private val KEY_SEEK_STEP_SECONDS = intPreferencesKey("seek_step_seconds")
+        private val KEY_SUBTITLE_TEXT_SCALE = floatPreferencesKey("subtitle_text_scale")
+        private val KEY_SUBTITLE_BG_OPACITY = floatPreferencesKey("subtitle_bg_opacity")
 
         fun normalizeMirrorUrl(raw: String): String {
             var trimmed = raw.trim()

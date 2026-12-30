@@ -43,6 +43,7 @@ class DownloadForegroundService : Service() {
         private const val MAX_CONCURRENT_DOWNLOADS = 2
         private const val NOTIFICATION_UPDATE_INTERVAL_MS = 600L
         private const val WAKELOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
+        private const val URL_REFRESH_AGE_THRESHOLD_MS = 2L * 60L * 60L * 1000L
 
         const val CHANNEL_ACTIVE_ID = "rezkaflow_downloads_active"
         const val CHANNEL_DONE_ID = "rezkaflow_downloads_done"
@@ -89,6 +90,16 @@ class DownloadForegroundService : Service() {
             }
             runCatching { appCtx.startService(intent) }
                 .onFailure { Log.w(TAG, "pauseTask signal failed for $taskId", it) }
+        }
+
+        fun pauseAll(context: Context) {
+            if (!isRunning) return
+            val appCtx = context.applicationContext ?: context
+            val intent = Intent(appCtx, DownloadForegroundService::class.java).apply {
+                action = ACTION_PAUSE_ALL
+            }
+            runCatching { appCtx.startService(intent) }
+                .onFailure { Log.w(TAG, "pauseAll signal failed", it) }
         }
 
         fun cancelTask(context: Context, taskId: String) {
@@ -392,23 +403,64 @@ class DownloadForegroundService : Service() {
                     updateActiveNotification(force = false)
                 }
 
-                val isHls = initialTask.isHls ||
-                    initialTask.streamUrl.contains(".m3u8", ignoreCase = true)
+                var activeTask = initialTask
+                var urlRefreshedInRun = false
 
-                val completion = if (isHls) {
-                    hlsDownloader.download(
-                        task = initialTask,
-                        settings = settings,
-                        checkControl = checkControl,
-                        onProgress = onProgress
-                    )
-                } else {
-                    engine.download(
-                        task = initialTask,
-                        settings = settings,
-                        checkControl = checkControl,
-                        onProgress = onProgress
-                    )
+                // Proactive refresh when resuming a stale task (>2h old with partial bytes)
+                val taskAgeMs = System.currentTimeMillis() - activeTask.createdAt
+                if (activeTask.downloadedBytes > 0L && taskAgeMs > URL_REFRESH_AGE_THRESHOLD_MS) {
+                    val refreshProvider = DownloadDepsHolder.refreshStreamUrlProvider
+                    if (refreshProvider != null) {
+                        urlRefreshedInRun = true
+                        updateRefreshingSnapshot(taskId, displayTitle, activeTask)
+                        val freshUrl = tryRefreshStreamUrl(refreshProvider, activeTask)
+                        if (!freshUrl.isNullOrBlank() && freshUrl != activeTask.streamUrl) {
+                            Log.i(TAG, "Proactively refreshed CDN stream URL for $taskId")
+                            dao.updateStreamUrl(taskId, freshUrl)
+                            activeTask = activeTask.copy(streamUrl = freshUrl)
+                        }
+                        checkControl()
+                    }
+                }
+
+                var completion: DownloadCompletion? = null
+                while (completion == null) {
+                    val isHls = activeTask.isHls ||
+                        activeTask.streamUrl.contains(".m3u8", ignoreCase = true)
+                    try {
+                        completion = if (isHls) {
+                            hlsDownloader.download(
+                                task = activeTask,
+                                settings = settings,
+                                checkControl = checkControl,
+                                onProgress = onProgress
+                            )
+                        } else {
+                            engine.download(
+                                task = activeTask,
+                                settings = settings,
+                                checkControl = checkControl,
+                                onProgress = onProgress
+                            )
+                        }
+                    } catch (e: DownloadPermanentException) {
+                        if (!urlRefreshedInRun && isExpiredOrForbiddenHttpError(e)) {
+                            val refreshProvider = DownloadDepsHolder.refreshStreamUrlProvider
+                            urlRefreshedInRun = true
+                            if (refreshProvider != null) {
+                                updateRefreshingSnapshot(taskId, displayTitle, activeTask)
+                                val freshUrl = tryRefreshStreamUrl(refreshProvider, activeTask)
+                                if (!freshUrl.isNullOrBlank()) {
+                                    Log.i(TAG, "Refreshed expired CDN stream URL after HTTP error for $taskId")
+                                    dao.updateStreamUrl(taskId, freshUrl)
+                                    activeTask = activeTask.copy(streamUrl = freshUrl)
+                                    checkControl()
+                                    continue
+                                }
+                            }
+                        }
+                        throw e
+                    }
                 }
 
                 val finalStatus = dao.getStatus(taskId)
@@ -817,5 +869,45 @@ class DownloadForegroundService : Service() {
             msg.isNotBlank() -> msg.take(120)
             else -> "Ошибка загрузки"
         }
+    }
+
+    private fun updateRefreshingSnapshot(
+        taskId: String,
+        displayTitle: String,
+        task: DownloadTaskInfo
+    ) {
+        val prev = activeSnapshots[taskId]
+        activeSnapshots[taskId] = ActiveSnapshot(
+            taskId = taskId,
+            displayTitle = displayTitle,
+            downloadedBytes = prev?.downloadedBytes ?: task.downloadedBytes,
+            totalBytes = prev?.totalBytes ?: task.totalBytes,
+            speedBytesPerSec = 0L,
+            statusText = "Обновление ссылки...",
+            startedAtMs = prev?.startedAtMs ?: System.currentTimeMillis()
+        )
+        updateActiveNotification(force = true)
+    }
+
+    private suspend fun tryRefreshStreamUrl(
+        provider: suspend (DownloadTaskInfo) -> String?,
+        task: DownloadTaskInfo
+    ): String? {
+        return try {
+            provider(task)?.trim()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Stream URL refresh failed for ${task.id}: ${e.message}")
+            null
+        }
+    }
+
+    private fun isExpiredOrForbiddenHttpError(error: DownloadPermanentException): Boolean {
+        val msg = error.userMessage
+        return msg.contains("HTTP 401") ||
+            msg.contains("HTTP 403") ||
+            msg.contains("HTTP 404") ||
+            msg.contains("HTTP 410")
     }
 }

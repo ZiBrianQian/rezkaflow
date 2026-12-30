@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -21,14 +22,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.Forward10
-import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -60,20 +62,20 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import com.rezkamodern.domain.model.SubtitleStyleSettings
+import com.rezkamodern.ui.theme.RezkaColors
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 private const val AUTO_HIDE_DELAY_MS = 4_000L
-private const val SEEK_DOUBLE_TAP_MS = 10_000L
-private val IndicatorBackground = Color(0xCC171A21)
-private val IndicatorBorder = Color(0xFF2A303D)
-private val TextPrimary = Color(0xFFF5F6FA)
-private val AccentRed = Color(0xFFE53935)
+private const val UNLOCK_AUTO_HIDE_MS = 3_000L
+private const val SKIP_OPENING_MS = 85_000L
 
 private enum class GestureSide { LEFT, RIGHT }
 
 private data class SeekBadgeState(
     val isForward: Boolean,
+    val stepSeconds: Int,
     val token: Int
 )
 
@@ -89,7 +91,8 @@ fun PlayerScreen(
     isInPip: Boolean,
     supportsPip: Boolean,
     onBack: () -> Unit,
-    onEnterPip: () -> Unit
+    onEnterPip: () -> Unit,
+    onToggleOrientation: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -103,6 +106,9 @@ fun PlayerScreen(
     val exoPlayer by viewModel.player.collectAsStateWithLifecycle()
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var unlockButtonVisible by remember { mutableStateOf(false) }
+    var unlockTick by remember { mutableIntStateOf(0) }
     var isScrubbing by remember { mutableStateOf(false) }
     var activeSheetTab by remember { mutableStateOf<TrackSheetTab?>(null) }
     var interactionTick by remember { mutableIntStateOf(0) }
@@ -123,19 +129,24 @@ fun PlayerScreen(
 
     val currentUiState by rememberUpdatedState(uiState)
     val currentControlsVisible by rememberUpdatedState(controlsVisible)
+    val currentIsLocked by rememberUpdatedState(isLocked)
+    val currentUnlockVisible by rememberUpdatedState(unlockButtonVisible)
 
     val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
+    val lastAppliedSubtitleStyle = remember { arrayOfNulls<SubtitleStyleSettings>(1) }
 
     DisposableEffect(Unit) {
         onDispose {
             playerViewHolder[0]?.player = null
             playerViewHolder[0] = null
+            lastAppliedSubtitleStyle[0] = null
         }
     }
 
     // Auto-hide controls after 4 seconds while playing
     LaunchedEffect(
         controlsVisible,
+        isLocked,
         uiState.isPlaying,
         uiState.isBuffering,
         uiState.errorMessage,
@@ -146,6 +157,7 @@ fun PlayerScreen(
     ) {
         if (
             controlsVisible &&
+            !isLocked &&
             !isInPip &&
             uiState.isPlaying &&
             !uiState.isBuffering &&
@@ -155,6 +167,14 @@ fun PlayerScreen(
         ) {
             delay(AUTO_HIDE_DELAY_MS)
             controlsVisible = false
+        }
+    }
+
+    // Auto-hide unlock pill when locked
+    LaunchedEffect(isLocked, unlockButtonVisible, unlockTick) {
+        if (isLocked && unlockButtonVisible) {
+            delay(UNLOCK_AUTO_HIDE_MS)
+            unlockButtonVisible = false
         }
     }
 
@@ -174,6 +194,8 @@ fun PlayerScreen(
         }
     }
 
+    val accent = RezkaColors.AccentRed
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -186,22 +208,8 @@ fun PlayerScreen(
                     useController = false
                     keepScreenOn = false
                     setShutterBackgroundColor(AndroidColor.BLACK)
-                    subtitleView?.apply {
-                        setStyle(
-                            CaptionStyleCompat(
-                                AndroidColor.WHITE,
-                                AndroidColor.argb(175, 14, 16, 21),
-                                AndroidColor.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
-                                AndroidColor.argb(180, 0, 0, 0),
-                                null
-                            )
-                        )
-                        setApplyEmbeddedStyles(false)
-                        setApplyEmbeddedFontSizes(false)
-                        setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 1.05f)
-                        setBottomPaddingFraction(0.08f)
-                    }
+                    applySubtitleStyle(subtitleView, uiState.subtitleStyle)
+                    lastAppliedSubtitleStyle[0] = uiState.subtitleStyle
                     player = exoPlayer
                     playerViewHolder[0] = this
                 }
@@ -218,6 +226,10 @@ fun PlayerScreen(
                 if (view.resizeMode != targetResize) {
                     view.resizeMode = targetResize
                 }
+                if (lastAppliedSubtitleStyle[0] != uiState.subtitleStyle) {
+                    applySubtitleStyle(view.subtitleView, uiState.subtitleStyle)
+                    lastAppliedSubtitleStyle[0] = uiState.subtitleStyle
+                }
             },
             modifier = Modifier.fillMaxSize()
         )
@@ -232,6 +244,10 @@ fun PlayerScreen(
                         var activeDragSide: GestureSide? = null
                         detectVerticalDragGestures(
                             onDragStart = { startOffset ->
+                                if (currentIsLocked) {
+                                    activeDragSide = null
+                                    return@detectVerticalDragGestures
+                                }
                                 val h = size.height.toFloat()
                                 if (startOffset.y < edgeExclusionPx || startOffset.y > h - edgeExclusionPx) {
                                     activeDragSide = null
@@ -257,6 +273,11 @@ fun PlayerScreen(
                                 isDraggingLevel = false
                             },
                             onVerticalDrag = { change, dragAmount ->
+                                if (currentIsLocked) {
+                                    activeDragSide = null
+                                    isDraggingLevel = false
+                                    return@detectVerticalDragGestures
+                                }
                                 val side = activeDragSide ?: return@detectVerticalDragGestures
                                 change.consume()
                                 val height = size.height.toFloat().coerceAtLeast(1f)
@@ -306,25 +327,41 @@ fun PlayerScreen(
                         var badgeSeq = 0
                         detectTapGestures(
                             onTap = {
-                                if (currentUiState.errorMessage == null) {
+                                if (currentUiState.errorMessage != null) return@detectTapGestures
+                                if (currentIsLocked) {
+                                    unlockButtonVisible = !currentUnlockVisible
+                                    unlockTick++
+                                } else {
                                     controlsVisible = !currentControlsVisible
                                     interactionTick++
                                 }
                             },
                             onDoubleTap = { offset ->
-                                if (currentUiState.errorMessage != null) return@detectTapGestures
+                                if (currentIsLocked || currentUiState.errorMessage != null) {
+                                    return@detectTapGestures
+                                }
+                                val stepSec = currentUiState.seekStepSeconds.coerceIn(5, 30)
+                                val stepMs = stepSec * 1_000L
                                 val third = size.width / 3f
                                 when {
                                     offset.x < third -> {
-                                        viewModel.seekBy(-SEEK_DOUBLE_TAP_MS)
+                                        viewModel.seekBy(-stepMs)
                                         badgeSeq++
-                                        seekBadge = SeekBadgeState(isForward = false, token = badgeSeq)
+                                        seekBadge = SeekBadgeState(
+                                            isForward = false,
+                                            stepSeconds = stepSec,
+                                            token = badgeSeq
+                                        )
                                         interactionTick++
                                     }
                                     offset.x > third * 2f -> {
-                                        viewModel.seekBy(SEEK_DOUBLE_TAP_MS)
+                                        viewModel.seekBy(stepMs)
                                         badgeSeq++
-                                        seekBadge = SeekBadgeState(isForward = true, token = badgeSeq)
+                                        seekBadge = SeekBadgeState(
+                                            isForward = true,
+                                            stepSeconds = stepSec,
+                                            token = badgeSeq
+                                        )
                                         interactionTick++
                                     }
                                     else -> {
@@ -334,7 +371,11 @@ fun PlayerScreen(
                                 }
                             },
                             onLongPress = {
-                                if (currentUiState.isPlaying && currentUiState.errorMessage == null) {
+                                if (
+                                    !currentIsLocked &&
+                                    currentUiState.isPlaying &&
+                                    currentUiState.errorMessage == null
+                                ) {
                                     speedBoostActive = true
                                     isSpeedBoostVisible = true
                                     viewModel.startSpeedBoost()
@@ -356,9 +397,14 @@ fun PlayerScreen(
             )
 
             // Subtle buffering spinner when overlay is hidden
-            if (uiState.isBuffering && !controlsVisible && uiState.errorMessage == null && !uiState.isLoadingNext) {
+            if (
+                (uiState.isBuffering || uiState.isSwitchingSource) &&
+                (!controlsVisible || isLocked) &&
+                uiState.errorMessage == null &&
+                !uiState.isLoadingNext
+            ) {
                 CircularProgressIndicator(
-                    color = AccentRed,
+                    color = accent,
                     strokeWidth = 3.dp,
                     modifier = Modifier
                         .size(42.dp)
@@ -375,9 +421,11 @@ fun PlayerScreen(
                     .align(Alignment.CenterStart)
                     .padding(start = 52.dp)
             ) {
+                val badge = seekBadge
+                val step = badge?.stepSeconds ?: uiState.seekStepSeconds
                 FloatingPill(
-                    icon = Icons.Rounded.Replay10,
-                    text = "-10с"
+                    icon = seekIconForStep(step, forward = false) ?: Icons.Rounded.Replay,
+                    text = "-${step}с"
                 )
             }
             AnimatedVisibility(
@@ -388,9 +436,11 @@ fun PlayerScreen(
                     .align(Alignment.CenterEnd)
                     .padding(end = 52.dp)
             ) {
+                val badge = seekBadge
+                val step = badge?.stepSeconds ?: uiState.seekStepSeconds
                 FloatingPill(
-                    icon = Icons.Rounded.Forward10,
-                    text = "+10с"
+                    icon = seekIconForStep(step, forward = true) ?: Icons.Rounded.FastForward,
+                    text = "+${step}с"
                 )
             }
 
@@ -406,7 +456,7 @@ fun PlayerScreen(
                 FloatingPill(
                     icon = Icons.Rounded.FastForward,
                     text = "2× скорость",
-                    iconTint = AccentRed
+                    iconTint = accent
                 )
             }
 
@@ -427,21 +477,111 @@ fun PlayerScreen(
                 }
             }
 
+            // Transient status pill (voice switch, sleep timer, orientation toggle, non-fatal error)
+            AnimatedVisibility(
+                visible = uiState.statusMessage != null && !isSpeedBoostVisible && levelPill == null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = if (isLocked && unlockButtonVisible) 72.dp else 58.dp)
+            ) {
+                uiState.statusMessage?.let { message ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(RezkaColors.Surface.copy(alpha = 0.88f))
+                            .border(1.dp, RezkaColors.Border, RoundedCornerShape(24.dp))
+                            .padding(horizontal = 16.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = message,
+                            color = RezkaColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            // Screen lock Unlock pill button
+            AnimatedVisibility(
+                visible = isLocked && unlockButtonVisible && uiState.errorMessage == null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(top = 18.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(28.dp))
+                        .background(RezkaColors.Surface.copy(alpha = 0.92f))
+                        .border(1.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(28.dp))
+                        .clickable {
+                            isLocked = false
+                            unlockButtonVisible = false
+                            controlsVisible = true
+                            interactionTick++
+                        }
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Разблокировать",
+                        color = RezkaColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             // Main player controls overlay
             PlayerControlsOverlay(
-                visible = controlsVisible && uiState.errorMessage == null,
+                visible = controlsVisible && !isLocked && uiState.errorMessage == null,
                 uiState = uiState,
                 supportsPip = supportsPip,
                 onBack = onBack,
                 onEnterPip = onEnterPip,
+                onToggleLock = {
+                    isLocked = true
+                    controlsVisible = false
+                    activeSheetTab = null
+                    isScrubbing = false
+                    unlockButtonVisible = true
+                    unlockTick++
+                    viewModel.endSpeedBoost()
+                    isSpeedBoostVisible = false
+                },
+                onToggleOrientation = onToggleOrientation,
                 onTogglePlayPause = { viewModel.togglePlayPause() },
-                onSeekBackward = { viewModel.seekBy(-SEEK_DOUBLE_TAP_MS) },
-                onSeekForward = { viewModel.seekBy(SEEK_DOUBLE_TAP_MS) },
+                onSeekBackward = {
+                    viewModel.seekBy(-(uiState.seekStepSeconds.coerceIn(5, 30) * 1_000L))
+                },
+                onSeekForward = {
+                    viewModel.seekBy(uiState.seekStepSeconds.coerceIn(5, 30) * 1_000L)
+                },
+                onSkipOpening = { viewModel.seekBy(SKIP_OPENING_MS) },
                 onSeekTo = { target -> viewModel.seekTo(target) },
+                onScrubStart = { viewModel.ensureThumbnailsLoaded() },
                 onScrubbingChange = { scrubbing -> isScrubbing = scrubbing },
+                onThumbnailLookup = { posMs -> viewModel.findThumbnailPreview(posMs) },
                 onOpenQualitySheet = { activeSheetTab = TrackSheetTab.QUALITY },
+                onOpenVoicesSheet = { activeSheetTab = TrackSheetTab.VOICES },
+                onOpenEpisodesSheet = { activeSheetTab = TrackSheetTab.EPISODES },
                 onOpenSubtitlesSheet = { activeSheetTab = TrackSheetTab.SUBTITLES },
                 onOpenSpeedSheet = { activeSheetTab = TrackSheetTab.SPEED },
+                onOpenSleepSheet = { activeSheetTab = TrackSheetTab.SLEEP },
                 onCycleResizeMode = { viewModel.cycleResizeMode() },
                 onPlayNext = { viewModel.playNextEpisode() },
                 onInteraction = { interactionTick++ }
@@ -458,7 +598,10 @@ fun PlayerScreen(
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
                         .displayCutoutPadding()
-                        .padding(end = 20.dp, bottom = if (controlsVisible) 104.dp else 24.dp)
+                        .padding(
+                            end = 20.dp,
+                            bottom = if (controlsVisible && !isLocked) 114.dp else 24.dp
+                        )
                 )
             }
 
@@ -479,7 +622,7 @@ fun PlayerScreen(
                 )
             }
 
-            // Track / Quality / Speed bottom sheet
+            // Track / Quality / Voice / Episodes / Subtitles / Speed / Sleep bottom sheet
             val sheetTab = activeSheetTab
             if (sheetTab != null) {
                 PlaybackTrackSheet(
@@ -488,11 +631,36 @@ fun PlayerScreen(
                     qualities = uiState.qualities,
                     currentQuality = uiState.currentQuality,
                     onSelectQuality = { viewModel.switchQuality(it) },
+                    voices = uiState.voices,
+                    currentVoiceId = uiState.currentVoiceId,
+                    currentVoiceCamrip = uiState.currentVoiceCamrip,
+                    currentVoiceAds = uiState.currentVoiceAds,
+                    currentVoiceDirector = uiState.currentVoiceDirector,
+                    onSelectVoice = { viewModel.switchVoice(it) },
+                    seasons = uiState.seasons,
+                    currentSeason = uiState.currentSeason,
+                    currentEpisode = uiState.currentEpisode,
+                    onSelectOnlineEpisode = { sId, epId ->
+                        viewModel.selectOnlineEpisode(sId, epId)
+                    },
+                    isLocalFile = uiState.isLocalFile,
+                    offlinePlaylist = uiState.offlinePlaylist,
+                    currentOfflineTaskId = uiState.currentOfflineTaskId,
+                    onSelectOfflineEpisode = { ref ->
+                        viewModel.selectOfflineEpisode(ref)
+                    },
                     subtitles = uiState.subtitles,
                     selectedSubtitleUrl = uiState.selectedSubtitleUrl,
                     onSelectSubtitle = { viewModel.selectSubtitle(it) },
+                    subtitleStyle = uiState.subtitleStyle,
+                    onUpdateSubtitleStyle = { scale, opacity ->
+                        viewModel.updateSubtitleStyle(textScale = scale, bgOpacity = opacity)
+                    },
                     playbackSpeed = uiState.playbackSpeed,
                     onSelectSpeed = { viewModel.setPlaybackSpeed(it) },
+                    sleepTimerMode = uiState.sleepTimerMode,
+                    sleepTimerRemainingSec = uiState.sleepTimerRemainingSec,
+                    onSelectSleepTimer = { viewModel.setSleepTimer(it) },
                     onDismiss = {
                         activeSheetTab = null
                         interactionTick++
@@ -507,13 +675,13 @@ fun PlayerScreen(
 private fun FloatingPill(
     icon: ImageVector,
     text: String,
-    iconTint: Color = TextPrimary
+    iconTint: Color = RezkaColors.TextPrimary
 ) {
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(IndicatorBackground)
-            .border(1.dp, IndicatorBorder, RoundedCornerShape(24.dp))
+            .background(RezkaColors.Surface.copy(alpha = 0.85f))
+            .border(1.dp, RezkaColors.Border, RoundedCornerShape(24.dp))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -526,11 +694,44 @@ private fun FloatingPill(
         )
         Text(
             text = text,
-            color = TextPrimary,
+            color = RezkaColors.TextPrimary,
             fontSize = 14.sp,
             fontWeight = FontWeight.SemiBold
         )
     }
+}
+
+@OptIn(UnstableApi::class)
+private fun applySubtitleStyle(subtitleView: SubtitleView?, style: SubtitleStyleSettings) {
+    subtitleView ?: return
+    val opacity = style.bgOpacity.coerceIn(0f, 1f)
+    val bgAlpha = (opacity * 255f).roundToInt().coerceIn(0, 255)
+    val bgColor = if (bgAlpha == 0) {
+        AndroidColor.TRANSPARENT
+    } else {
+        AndroidColor.argb(bgAlpha, 14, 16, 21)
+    }
+    val edgeType = if (bgAlpha == 0) {
+        CaptionStyleCompat.EDGE_TYPE_OUTLINE
+    } else {
+        CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+    }
+    subtitleView.setStyle(
+        CaptionStyleCompat(
+            AndroidColor.WHITE,
+            bgColor,
+            AndroidColor.TRANSPARENT,
+            edgeType,
+            AndroidColor.argb(210, 0, 0, 0),
+            null
+        )
+    )
+    subtitleView.setApplyEmbeddedStyles(false)
+    subtitleView.setApplyEmbeddedFontSizes(false)
+    subtitleView.setFractionalTextSize(
+        SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * style.textScale.coerceIn(0.7f, 1.6f)
+    )
+    subtitleView.setBottomPaddingFraction(style.bottomPaddingFraction)
 }
 
 private fun readInitialBrightness(activity: Activity?, context: Context): Float {
