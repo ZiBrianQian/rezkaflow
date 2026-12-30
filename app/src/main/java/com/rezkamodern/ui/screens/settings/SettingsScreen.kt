@@ -4,6 +4,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,6 +95,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -96,11 +106,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rezkamodern.BuildConfig
 import com.rezkamodern.data.prefs.AppSettings
+import com.rezkamodern.data.prefs.UserSettings
 import com.rezkamodern.di.AppContainer
 import com.rezkamodern.domain.model.AccentColorPreset
 import com.rezkamodern.domain.model.AppUpdateInfo
 import com.rezkamodern.domain.model.CatalogLayoutMode
 import com.rezkamodern.domain.model.ThemeMode
+import com.rezkamodern.ui.components.StaggeredEntrance
+import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
+import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import kotlinx.coroutines.launch
@@ -115,6 +130,9 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
+    val adaptive = LocalAdaptiveSpec.current
+    val horizontalPadding = adaptive.horizontalPadding
+    val navDockBottom = LocalNavDockBottomPadding.current
 
     val viewModel: SettingsViewModel = viewModel(
         factory = singleViewModelFactory {
@@ -174,20 +192,24 @@ fun SettingsScreen(
         }
     }
 
-    val qualityOptions = listOf("Авто", "360p", "480p", "720p", "1080p", "1080p Ultra")
-    val seekStepOptions = listOf(5, 10, 15, 30)
-    val subtitleSizeOptions = listOf(
-        0.8f to "80%",
-        1.0f to "100%",
-        1.2f to "120%",
-        1.4f to "140%"
-    )
-    val subtitleBgOpacityOptions = listOf(
-        0.0f to "Нет",
-        0.5f to "50%",
-        0.7f to "70%",
-        0.95f to "95%"
-    )
+    val qualityOptions = remember { listOf("Авто", "360p", "480p", "720p", "1080p", "1080p Ultra") }
+    val seekStepOptions = remember { listOf(5, 10, 15, 30) }
+    val subtitleSizeOptions = remember {
+        listOf(
+            0.8f to "80%",
+            1.0f to "100%",
+            1.2f to "120%",
+            1.4f to "140%"
+        )
+    }
+    val subtitleBgOpacityOptions = remember {
+        listOf(
+            0.0f to "Нет",
+            0.5f to "50%",
+            0.7f to "70%",
+            0.95f to "95%"
+        )
+    }
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val isLightTheme = RezkaUiPalette.IsLight
     val accentPresets = remember(supportsDynamicColor) {
@@ -196,8 +218,115 @@ fun SettingsScreen(
         }
     }
     val onAccentColor = RezkaUiPalette.OnAccent
+    val accentColor = RezkaUiPalette.Accent
     val selectedThemeMode = ThemeMode.fromKey(state.settings.themeMode)
     val selectedCatalogLayout = CatalogLayoutMode.fromKey(state.settings.catalogLayout)
+
+    val accountSection: @Composable () -> Unit = {
+        AccountSettingsCard(
+            isLoggedIn = state.settings.isLoggedIn,
+            username = state.settings.username,
+            onAccentColor = onAccentColor,
+            onLoginClick = {
+                viewModel.clearLoginError()
+                showLoginDialog = true
+            },
+            onLogoutClick = viewModel::logout
+        )
+    }
+
+    val appearanceSection: @Composable () -> Unit = {
+        AppearanceSettingsCard(
+            selectedThemeMode = selectedThemeMode,
+            activeAccentKey = state.settings.accentColorKey,
+            selectedCatalogLayout = selectedCatalogLayout,
+            accentPresets = accentPresets,
+            supportsDynamicColor = supportsDynamicColor,
+            isLightTheme = isLightTheme,
+            accentColor = accentColor,
+            onAccentColor = onAccentColor,
+            onSelectThemeMode = viewModel::setThemeMode,
+            onSelectAccentKey = viewModel::setAccentColorKey,
+            onSelectCatalogLayout = viewModel::setCatalogLayout
+        )
+    }
+
+    val mirrorsSection: @Composable () -> Unit = {
+        MirrorsSettingsCard(
+            state = state,
+            newMirrorInput = newMirrorInput,
+            onNewMirrorInputChange = { newMirrorInput = it },
+            onAccentColor = onAccentColor,
+            onPingAll = viewModel::pingAllMirrors,
+            onAutoSelect = viewModel::autoSelectBestMirror,
+            onSelectMirror = viewModel::selectMirror,
+            onPingMirror = viewModel::pingMirror,
+            onRemoveMirror = viewModel::removeMirror,
+            onAddMirror = {
+                if (newMirrorInput.isNotBlank()) {
+                    viewModel.addMirror(newMirrorInput)
+                    newMirrorInput = ""
+                }
+            }
+        )
+    }
+
+    val playerSubtitlesSection: @Composable () -> Unit = {
+        PlayerSubtitlesSettingsCard(
+            settings = state.settings,
+            qualityOptions = qualityOptions,
+            seekStepOptions = seekStepOptions,
+            subtitleSizeOptions = subtitleSizeOptions,
+            subtitleBgOpacityOptions = subtitleBgOpacityOptions,
+            onAccentColor = onAccentColor,
+            onSelectQuality = viewModel::setPreferredQuality,
+            onSelectSeekStep = viewModel::setSeekStepSeconds,
+            onSelectSubtitleScale = viewModel::setSubtitleTextScale,
+            onSelectSubtitleBgOpacity = viewModel::setSubtitleBgOpacity,
+            onToggleAutoPlayNext = viewModel::setAutoPlayNext,
+            onToggleExternalPlayer = viewModel::setUseExternalPlayer
+        )
+    }
+
+    val downloadsCacheSection: @Composable () -> Unit = {
+        DownloadsCacheSettingsCard(
+            settings = state.settings,
+            userAgentInput = userAgentInput,
+            onUserAgentInputChange = { userAgentInput = it },
+            onAccentColor = onAccentColor,
+            onSelectDownloadThreads = viewModel::setDownloadThreads,
+            onToggleWifiOnly = viewModel::setWifiOnlyDownloads,
+            onToggleExternalDownloader = viewModel::setUseExternalDownloader,
+            onResetUserAgent = {
+                userAgentInput = AppSettings.DEFAULT_USER_AGENT
+                viewModel.saveUserAgent(AppSettings.DEFAULT_USER_AGENT)
+            },
+            onSaveUserAgent = { viewModel.saveUserAgent(userAgentInput) },
+            onClearCache = viewModel::clearCache
+        )
+    }
+
+    val updatesSection: @Composable () -> Unit = {
+        UpdatesSettingsCard(
+            state = state,
+            onAccentColor = onAccentColor,
+            onCheckForUpdates = viewModel::checkForUpdates,
+            onDownloadAndInstall = { viewModel.downloadAndInstallUpdate(context) },
+            onOpenGitHub = { url ->
+                val opened = runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }.isSuccess
+                if (!opened) {
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar("Не удалось открыть ссылку на GitHub")
+                    }
+                }
+            }
+        )
+    }
 
     Scaffold(
         containerColor = RezkaUiPalette.Background,
@@ -210,11 +339,10 @@ fun SettingsScreen(
                 .padding(innerPadding)
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
-            // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = (horizontalPadding - 4.dp).coerceAtLeast(8.dp), vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
@@ -234,827 +362,70 @@ fun SettingsScreen(
 
             HorizontalDivider(color = RezkaUiPalette.Border)
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                // ACCOUNT SECTION
-                item(key = "section_account") {
-                    SettingsCard(title = "Аккаунт") {
-                        if (state.settings.isLoggedIn) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Person,
-                                        contentDescription = null,
-                                        tint = RezkaUiPalette.Accent,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                    Column {
-                                        Text(
-                                            text = state.settings.username.ifBlank { "Пользователь" },
-                                            color = RezkaUiPalette.TextPrimary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "Закладки и «Смотрю позже» синхронизируются",
-                                            fontSize = 11.sp,
-                                            color = RezkaUiPalette.TextSecondary
-                                        )
-                                    }
-                                }
-                                TextButton(onClick = viewModel::logout) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Logout,
-                                        contentDescription = null,
-                                        tint = RezkaUiPalette.Accent,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Выйти", color = RezkaUiPalette.Accent)
-                                }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Гостевой режим",
-                                        color = RezkaUiPalette.TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = "Войдите для доступа к закладкам",
-                                        fontSize = 12.sp,
-                                        color = RezkaUiPalette.TextSecondary
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        viewModel.clearLoginError()
-                                        showLoginDialog = true
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = RezkaUiPalette.Accent,
-                                        contentColor = onAccentColor
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Login,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Войти")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // THEME / APPEARANCE SECTION
-                item(key = "section_theme") {
-                    SettingsCard(title = "Оформление") {
-                        Text(
-                            text = "Тема интерфейса",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
+            if (adaptive.isExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(
+                            start = horizontalPadding,
+                            end = horizontalPadding,
+                            top = 16.dp,
+                            bottom = 32.dp + navDockBottom
                         )
-
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            val modeRows = remember { ThemeMode.entries.chunked(2) }
-                            modeRows.forEach { rowModes ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    rowModes.forEach { mode ->
-                                        ThemeModePreviewCard(
-                                            mode = mode,
-                                            selected = selectedThemeMode == mode,
-                                            accentColor = RezkaUiPalette.Accent,
-                                            onClick = { viewModel.setThemeMode(mode) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    if (rowModes.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-
-                        Text(
-                            text = "Акцентный цвет",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            val activeKey = if (!supportsDynamicColor &&
-                                state.settings.accentColorKey.equals(AccentColorPreset.DYNAMIC.key, ignoreCase = true)
-                            ) {
-                                AccentColorPreset.REZKA.key
-                            } else {
-                                state.settings.accentColorKey
-                            }
-
-                            accentPresets.forEach { preset ->
-                                val isSelected = activeKey.equals(preset.key, ignoreCase = true)
-                                val swatchColor = remember(preset, isLightTheme, context) {
-                                    when {
-                                        preset == AccentColorPreset.DYNAMIC &&
-                                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                                            if (isLightTheme) {
-                                                dynamicLightColorScheme(context).primary
-                                            } else {
-                                                dynamicDarkColorScheme(context).primary
-                                            }
-                                        }
-                                        isLightTheme && preset == AccentColorPreset.REZKA -> Color(0xFF0082B3)
-                                        isLightTheme && preset == AccentColorPreset.GOLD -> Color(0xFFC27803)
-                                        else -> Color(preset.colorHex)
-                                    }
-                                }
-                                val checkTint = if (swatchColor.luminance() > 0.45f) {
-                                    Color(0xFF0B1220)
-                                } else {
-                                    Color.White
-                                }
-
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable { viewModel.setAccentColorKey(preset.key) }
-                                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .border(
-                                                width = if (isSelected) 2.dp else 1.dp,
-                                                color = if (isSelected) RezkaUiPalette.TextPrimary else RezkaUiPalette.Border,
-                                                shape = CircleShape
-                                            )
-                                            .padding(if (isSelected) 3.dp else 0.dp)
-                                            .clip(CircleShape)
-                                            .background(swatchColor),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Check,
-                                                contentDescription = "Выбран",
-                                                tint = checkTint,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(
-                                        text = preset.label,
-                                        fontSize = 11.sp,
-                                        color = if (isSelected) RezkaUiPalette.TextPrimary else RezkaUiPalette.TextSecondary,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-
-                        Text(
-                            text = "Вид каталога на Главной",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            CatalogLayoutMode.entries.forEach { layoutMode ->
-                                val selected = selectedCatalogLayout == layoutMode
-                                val layoutIcon = when (layoutMode) {
-                                    CatalogLayoutMode.GRID_3 -> Icons.Rounded.ViewModule
-                                    CatalogLayoutMode.GRID_2 -> Icons.Rounded.GridView
-                                    CatalogLayoutMode.LIST -> Icons.AutoMirrored.Rounded.ViewList
-                                }
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setCatalogLayout(layoutMode) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = layoutIcon,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = layoutMode.label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Background,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        iconColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = onAccentColor,
-                                        selectedLeadingIconColor = onAccentColor
-                                    ),
-                                    border = BorderStroke(
-                                        width = 1.dp,
-                                        color = if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
-                                    )
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // MIRRORS SECTION
-                item(key = "section_mirrors") {
-                    SettingsCard(
-                        title = "Зеркала",
-                        headerAction = {
-                            TextButton(onClick = viewModel::pingAllMirrors) {
-                                Icon(
-                                    imageVector = Icons.Rounded.NetworkCheck,
-                                    contentDescription = null,
-                                    tint = RezkaUiPalette.Accent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Проверить все", color = RezkaUiPalette.Accent, fontSize = 12.sp)
-                            }
-                        }
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        Text(
-                            text = "Смена зеркала применяется мгновенно без перезапуска приложения.",
-                            fontSize = 11.sp,
-                            color = RezkaUiPalette.TextSecondary
-                        )
-
-                        OutlinedButton(
-                            onClick = viewModel::autoSelectBestMirror,
-                            enabled = !state.isAutoSelectingMirror,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.6f))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            if (state.isAutoSelectingMirror) {
-                                CircularProgressIndicator(
-                                    color = RezkaUiPalette.Accent,
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Подбор зеркала...", color = RezkaUiPalette.Accent, fontSize = 13.sp)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Bolt,
-                                    contentDescription = null,
-                                    tint = RezkaUiPalette.Accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Автоподбор", color = RezkaUiPalette.Accent, fontSize = 13.sp)
-                            }
+                            StaggeredEntrance(index = 0) { accountSection() }
+                            StaggeredEntrance(index = 1) { appearanceSection() }
+                            StaggeredEntrance(index = 2) { updatesSection() }
                         }
-
-                        Spacer(modifier = Modifier.height(2.dp))
-
-                        state.settings.customMirrors.forEach { mirror ->
-                            val isSelected = mirror == state.settings.mirrorUrl
-                            val isPinging = mirror in state.pingingMirrors
-                            val pingResult = state.pingResults[mirror]
-                            val isCustom = mirror !in AppSettings.DEFAULT_MIRRORS
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(
-                                        if (isSelected) RezkaUiPalette.Elevated else Color.Transparent
-                                    )
-                                    .clickable { viewModel.selectMirror(mirror) }
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = isSelected,
-                                    onClick = { viewModel.selectMirror(mirror) },
-                                    colors = RadioButtonDefaults.colors(
-                                        selectedColor = RezkaUiPalette.Accent,
-                                        unselectedColor = RezkaUiPalette.TextSecondary
-                                    )
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = mirror,
-                                        color = RezkaUiPalette.TextPrimary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (pingResult != null) {
-                                        Text(
-                                            text = if (pingResult.reachable) {
-                                                "Доступно • ${pingResult.latencyMs} мс"
-                                            } else {
-                                                "Недоступно"
-                                            },
-                                            fontSize = 11.sp,
-                                            color = if (pingResult.reachable) {
-                                                RezkaUiPalette.Success
-                                            } else {
-                                                RezkaUiPalette.Error
-                                            }
-                                        )
-                                    }
-                                }
-
-                                if (isPinging) {
-                                    CircularProgressIndicator(
-                                        color = RezkaUiPalette.Accent,
-                                        modifier = Modifier
-                                            .padding(horizontal = 10.dp)
-                                            .size(16.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    TextButton(onClick = { viewModel.pingMirror(mirror) }) {
-                                        Text(
-                                            text = "Проверить",
-                                            color = RezkaUiPalette.Accent,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
-
-                                if (isCustom && state.settings.customMirrors.size > 1) {
-                                    IconButton(
-                                        onClick = { viewModel.removeMirror(mirror) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = "Удалить зеркало",
-                                            tint = RezkaUiPalette.TextSecondary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            OutlinedTextField(
-                                value = newMirrorInput,
-                                onValueChange = { newMirrorInput = it },
-                                modifier = Modifier.weight(1f),
-                                placeholder = {
-                                    Text("https://example.mirror/", fontSize = 13.sp, color = RezkaUiPalette.TextSecondary)
-                                },
-                                label = { Text("Добавить зеркало", fontSize = 12.sp) },
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = RezkaUiPalette.Background,
-                                    unfocusedContainerColor = RezkaUiPalette.Background,
-                                    focusedBorderColor = RezkaUiPalette.Accent,
-                                    unfocusedBorderColor = RezkaUiPalette.Border,
-                                    focusedTextColor = RezkaUiPalette.TextPrimary,
-                                    unfocusedTextColor = RezkaUiPalette.TextPrimary,
-                                    focusedLabelColor = RezkaUiPalette.Accent,
-                                    unfocusedLabelColor = RezkaUiPalette.TextSecondary,
-                                    cursorColor = RezkaUiPalette.Accent
-                                )
-                            )
-                            Button(
-                                onClick = {
-                                    if (newMirrorInput.isNotBlank()) {
-                                        viewModel.addMirror(newMirrorInput)
-                                        newMirrorInput = ""
-                                    }
-                                },
-                                enabled = newMirrorInput.isNotBlank(),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = RezkaUiPalette.Accent,
-                                    contentColor = onAccentColor
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Добавить",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            StaggeredEntrance(index = 1) { mirrorsSection() }
+                            StaggeredEntrance(index = 2) { playerSubtitlesSection() }
+                            StaggeredEntrance(index = 3) { downloadsCacheSection() }
                         }
                     }
                 }
-
-                // PLAYBACK & DOWNLOADS SECTION
-                item(key = "section_playback_downloads") {
-                    SettingsCard(title = "Воспроизведение и загрузки") {
-                        Text(
-                            text = "Предпочитаемое качество",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            qualityOptions.forEach { quality ->
-                                val selected = state.settings.preferredQuality == quality
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setPreferredQuality(quality) },
-                                    label = { Text(quality, style = MaterialTheme.typography.labelMedium) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Background,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = onAccentColor
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
-                                    )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-
-                        Text(
-                            text = "Потоки загрузки: ${state.settings.downloadThreads}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            (1..4).forEach { count ->
-                                val selected = state.settings.downloadThreads == count
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setDownloadThreads(count) },
-                                    label = { Text("$count", style = MaterialTheme.typography.labelMedium) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Background,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = onAccentColor
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
-                                    )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-
-                        Text(
-                            text = "Шаг перемотки двойным тапом",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            seekStepOptions.forEach { seconds ->
-                                val selected = state.settings.seekStepSeconds == seconds
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setSeekStepSeconds(seconds) },
-                                    label = { Text("$seconds с", style = MaterialTheme.typography.labelMedium) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Background,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = onAccentColor
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
-                                    )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-
-                        Text(
-                            text = "Размер субтитров",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            subtitleSizeOptions.forEach { (scale, label) ->
-                                val selected = abs(state.settings.subtitleTextScale - scale) < 0.01f
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setSubtitleTextScale(scale) },
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Background,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = onAccentColor
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
-                                    )
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = "Фон субтитров",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = RezkaUiPalette.TextPrimary,
-                            fontWeight = FontWeight.Medium
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            subtitleBgOpacityOptions.forEach { (opacity, label) ->
-                                val selected = abs(state.settings.subtitleBgOpacity - opacity) < 0.03f
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { viewModel.setSubtitleBgOpacity(opacity) },
-                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        containerColor = RezkaUiPalette.Background,
-                                        labelColor = RezkaUiPalette.TextSecondary,
-                                        selectedContainerColor = RezkaUiPalette.Accent,
-                                        selectedLabelColor = onAccentColor
-                                    ),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
-                                    )
-                                )
-                            }
-                        }
-
-                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-
-                        SettingsSwitchRow(
-                            title = "Скачивать только по Wi-Fi",
-                            subtitle = "Очередь ждёт подключения без тарификации",
-                            checked = state.settings.wifiOnlyDownloads,
-                            onCheckedChange = viewModel::setWifiOnlyDownloads
-                        )
-                        SettingsSwitchRow(
-                            title = "Автопереход к следующей серии",
-                            subtitle = "Запускает следующую серию через 5 секунд после конца",
-                            checked = state.settings.autoPlayNextEpisode,
-                            onCheckedChange = viewModel::setAutoPlayNext
-                        )
-                        SettingsSwitchRow(
-                            title = "Использовать внешний плеер",
-                            subtitle = "Открывать видео в MX Player / VLC по умолчанию",
-                            checked = state.settings.useExternalPlayer,
-                            onCheckedChange = viewModel::setUseExternalPlayer
-                        )
-                        SettingsSwitchRow(
-                            title = "Использовать внешний загрузчик",
-                            subtitle = "Передавать ссылку в 1DM / ADM вместо встроенного",
-                            checked = state.settings.useExternalDownloader,
-                            onCheckedChange = viewModel::setUseExternalDownloader
-                        )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = 16.dp,
+                        bottom = 32.dp + navDockBottom
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    item(key = "section_account") {
+                        StaggeredEntrance(index = 0) { accountSection() }
                     }
-                }
-
-                // ADVANCED / NETWORK SECTION
-                item(key = "section_advanced") {
-                    SettingsCard(title = "Сеть и кэш") {
-                        OutlinedTextField(
-                            value = userAgentInput,
-                            onValueChange = { userAgentInput = it },
-                            label = { Text("User-Agent") },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 2,
-                            maxLines = 4,
-                            shape = RoundedCornerShape(10.dp),
-                            textStyle = MaterialTheme.typography.bodySmall,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = RezkaUiPalette.Background,
-                                unfocusedContainerColor = RezkaUiPalette.Background,
-                                focusedBorderColor = RezkaUiPalette.Accent,
-                                unfocusedBorderColor = RezkaUiPalette.Border,
-                                focusedTextColor = RezkaUiPalette.TextPrimary,
-                                unfocusedTextColor = RezkaUiPalette.TextPrimary,
-                                focusedLabelColor = RezkaUiPalette.Accent,
-                                unfocusedLabelColor = RezkaUiPalette.TextSecondary,
-                                cursorColor = RezkaUiPalette.Accent
-                            )
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    userAgentInput = AppSettings.DEFAULT_USER_AGENT
-                                    viewModel.saveUserAgent(AppSettings.DEFAULT_USER_AGENT)
-                                }
-                            ) {
-                                Text("По умолчанию", color = RezkaUiPalette.TextSecondary, fontSize = 12.sp)
-                            }
-                            Button(
-                                onClick = { viewModel.saveUserAgent(userAgentInput) },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = RezkaUiPalette.Accent,
-                                    contentColor = onAccentColor
-                                )
-                            ) {
-                                Text("Сохранить", fontSize = 12.sp)
-                            }
-                        }
-
-                        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-
-                        OutlinedButton(
-                            onClick = viewModel::clearCache,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, RezkaUiPalette.Border)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CleaningServices,
-                                contentDescription = null,
-                                tint = RezkaUiPalette.TextPrimary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Очистить кэш страниц и HTTP", color = RezkaUiPalette.TextPrimary)
-                        }
+                    item(key = "section_theme") {
+                        StaggeredEntrance(index = 1) { appearanceSection() }
                     }
-                }
-
-                // UPDATES & ABOUT SECTION
-                item(key = "section_updates") {
-                    SettingsCard(title = "Обновления и о приложении") {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "RezkaFlow v${BuildConfig.VERSION_NAME}",
-                                    color = RezkaUiPalette.TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                Text(
-                                    text = "Проверка релизов на GitHub",
-                                    fontSize = 11.sp,
-                                    color = RezkaUiPalette.TextSecondary
-                                )
-                            }
-                        }
-
-                        OutlinedButton(
-                            onClick = viewModel::checkForUpdates,
-                            enabled = !state.isCheckingUpdate && !state.isDownloadingUpdate,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, RezkaUiPalette.Border)
-                        ) {
-                            if (state.isCheckingUpdate) {
-                                CircularProgressIndicator(
-                                    color = RezkaUiPalette.Accent,
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Проверка...", color = RezkaUiPalette.TextPrimary)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = null,
-                                    tint = RezkaUiPalette.TextPrimary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Проверить обновления", color = RezkaUiPalette.TextPrimary)
-                            }
-                        }
-
-                        if (!state.updateError.isNullOrBlank()) {
-                            Text(
-                                text = state.updateError.orEmpty(),
-                                color = RezkaUiPalette.Error,
-                                fontSize = 12.sp
-                            )
-                        }
-
-                        val info = state.updateInfo
-                        if (state.updateCheckedOnce && info != null && !info.isNewer && state.updateError == null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = RezkaUiPalette.Success,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "У вас установлена актуальная версия",
-                                    color = RezkaUiPalette.Success,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-
-                        if (info != null && info.isNewer) {
-                            UpdateAvailableCard(
-                                info = info,
-                                isDownloading = state.isDownloadingUpdate,
-                                downloadProgress = state.updateDownloadProgress,
-                                isDownloaded = state.downloadedUpdateFile?.exists() == true,
-                                onAccentColor = onAccentColor,
-                                onDownloadAndInstall = { viewModel.downloadAndInstallUpdate(context) },
-                                onOpenGitHub = {
-                                    val opened = runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(info.htmlUrl)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    }.isSuccess
-                                    if (!opened) {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("Не удалось открыть ссылку на GitHub")
-                                        }
-                                    }
-                                }
-                            )
-                        }
+                    item(key = "section_mirrors") {
+                        StaggeredEntrance(index = 2) { mirrorsSection() }
                     }
-                }
-
-                item(key = "bottom_space") {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    item(key = "section_player_subtitles") {
+                        StaggeredEntrance(index = 3) { playerSubtitlesSection() }
+                    }
+                    item(key = "section_downloads_cache") {
+                        StaggeredEntrance(index = 4) { downloadsCacheSection() }
+                    }
+                    item(key = "section_updates") {
+                        StaggeredEntrance(index = 5) { updatesSection() }
+                    }
                 }
             }
         }
@@ -1071,6 +442,913 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun AccountSettingsCard(
+    isLoggedIn: Boolean,
+    username: String,
+    onAccentColor: Color,
+    onLoginClick: () -> Unit,
+    onLogoutClick: () -> Unit
+) {
+    SettingsCard(title = "Аккаунт") {
+        if (isLoggedIn) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Person,
+                        contentDescription = null,
+                        tint = RezkaUiPalette.Accent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Column {
+                        Text(
+                            text = username.ifBlank { "Пользователь" },
+                            color = RezkaUiPalette.TextPrimary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Закладки и «Смотрю позже» синхронизируются",
+                            fontSize = 11.sp,
+                            color = RezkaUiPalette.TextSecondary
+                        )
+                    }
+                }
+                TextButton(onClick = onLogoutClick) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                        contentDescription = null,
+                        tint = RezkaUiPalette.Accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Выйти", color = RezkaUiPalette.Accent)
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Гостевой режим",
+                        color = RezkaUiPalette.TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Войдите для доступа к закладкам",
+                        fontSize = 12.sp,
+                        color = RezkaUiPalette.TextSecondary
+                    )
+                }
+                Button(
+                    onClick = onLoginClick,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = RezkaUiPalette.Accent,
+                        contentColor = onAccentColor
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Login,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Войти")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceSettingsCard(
+    selectedThemeMode: ThemeMode,
+    activeAccentKey: String,
+    selectedCatalogLayout: CatalogLayoutMode,
+    accentPresets: List<AccentColorPreset>,
+    supportsDynamicColor: Boolean,
+    isLightTheme: Boolean,
+    accentColor: Color,
+    onAccentColor: Color,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectAccentKey: (String) -> Unit,
+    onSelectCatalogLayout: (CatalogLayoutMode) -> Unit
+) {
+    val context = LocalContext.current
+
+    SettingsCard(title = "Оформление") {
+        Text(
+            text = "Тема интерфейса",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val modeRows = remember { ThemeMode.entries.chunked(2) }
+            modeRows.forEach { rowModes ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowModes.forEach { mode ->
+                        ThemeModePreviewCard(
+                            mode = mode,
+                            selected = selectedThemeMode == mode,
+                            accentColor = accentColor,
+                            onClick = { onSelectThemeMode(mode) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    if (rowModes.size == 1) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        Text(
+            text = "Акцентный цвет",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val activeKey = if (!supportsDynamicColor &&
+                activeAccentKey.equals(AccentColorPreset.DYNAMIC.key, ignoreCase = true)
+            ) {
+                AccentColorPreset.REZKA.key
+            } else {
+                activeAccentKey
+            }
+
+            accentPresets.forEach { preset ->
+                val isSelected = activeKey.equals(preset.key, ignoreCase = true)
+                val swatchColor = remember(preset, isLightTheme, context) {
+                    when {
+                        preset == AccentColorPreset.DYNAMIC &&
+                            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                            if (isLightTheme) {
+                                dynamicLightColorScheme(context).primary
+                            } else {
+                                dynamicDarkColorScheme(context).primary
+                            }
+                        }
+                        isLightTheme && preset == AccentColorPreset.REZKA -> Color(0xFF0082B3)
+                        isLightTheme && preset == AccentColorPreset.GOLD -> Color(0xFFC27803)
+                        else -> Color(preset.colorHex)
+                    }
+                }
+                AccentColorSwatch(
+                    preset = preset,
+                    swatchColor = swatchColor,
+                    isSelected = isSelected,
+                    onClick = { onSelectAccentKey(preset.key) }
+                )
+            }
+        }
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        Text(
+            text = "Вид каталога на Главной",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            CatalogLayoutMode.entries.forEach { layoutMode ->
+                val selected = selectedCatalogLayout == layoutMode
+                val layoutIcon = when (layoutMode) {
+                    CatalogLayoutMode.GRID_3 -> Icons.Rounded.ViewModule
+                    CatalogLayoutMode.GRID_2 -> Icons.Rounded.GridView
+                    CatalogLayoutMode.LIST -> Icons.AutoMirrored.Rounded.ViewList
+                }
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectCatalogLayout(layoutMode) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = layoutIcon,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = layoutMode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = RezkaUiPalette.Background,
+                        labelColor = RezkaUiPalette.TextSecondary,
+                        iconColor = RezkaUiPalette.TextSecondary,
+                        selectedContainerColor = accentColor,
+                        selectedLabelColor = onAccentColor,
+                        selectedLeadingIconColor = onAccentColor
+                    ),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (selected) accentColor else RezkaUiPalette.Border
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccentColorSwatch(
+    preset: AccentColorPreset,
+    swatchColor: Color,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val textPrimary = RezkaUiPalette.TextPrimary
+    val textSecondary = RezkaUiPalette.TextSecondary
+    val borderDefault = RezkaUiPalette.Border
+    val checkTint = remember(swatchColor) {
+        if (swatchColor.luminance() > 0.45f) Color(0xFF0B1220) else Color.White
+    }
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) textPrimary else borderDefault,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "swatch_border_color"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (isSelected) 2.dp else 1.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        label = "swatch_border_width"
+    )
+    val ringPadding by animateDpAsState(
+        targetValue = if (isSelected) 3.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        label = "swatch_ring_padding"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (isSelected) 1.08f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "swatch_selected_scale"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (isSelected) textPrimary else textSecondary,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "swatch_label_color"
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .bounceClick(scaleDown = 0.90f, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(CircleShape)
+                .border(
+                    width = borderWidth,
+                    color = borderColor,
+                    shape = CircleShape
+                )
+                .padding(ringPadding)
+                .clip(CircleShape)
+                .background(swatchColor),
+            contentAlignment = Alignment.Center
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isSelected,
+                enter = scaleIn(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                ) + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "Выбран",
+                    tint = checkTint,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = preset.label,
+            fontSize = 11.sp,
+            color = labelColor,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MirrorsSettingsCard(
+    state: SettingsUiState,
+    newMirrorInput: String,
+    onNewMirrorInputChange: (String) -> Unit,
+    onAccentColor: Color,
+    onPingAll: () -> Unit,
+    onAutoSelect: () -> Unit,
+    onSelectMirror: (String) -> Unit,
+    onPingMirror: (String) -> Unit,
+    onRemoveMirror: (String) -> Unit,
+    onAddMirror: () -> Unit
+) {
+    SettingsCard(
+        title = "Зеркала",
+        headerAction = {
+            TextButton(onClick = onPingAll) {
+                Icon(
+                    imageVector = Icons.Rounded.NetworkCheck,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Проверить все", color = RezkaUiPalette.Accent, fontSize = 12.sp)
+            }
+        }
+    ) {
+        Text(
+            text = "Смена зеркала применяется мгновенно без перезапуска приложения.",
+            fontSize = 11.sp,
+            color = RezkaUiPalette.TextSecondary
+        )
+
+        OutlinedButton(
+            onClick = onAutoSelect,
+            enabled = !state.isAutoSelectingMirror,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.6f))
+        ) {
+            if (state.isAutoSelectingMirror) {
+                CircularProgressIndicator(
+                    color = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Подбор зеркала...", color = RezkaUiPalette.Accent, fontSize = 13.sp)
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Автоподбор", color = RezkaUiPalette.Accent, fontSize = 13.sp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(2.dp))
+
+        state.settings.customMirrors.forEach { mirror ->
+            val isSelected = mirror == state.settings.mirrorUrl
+            val isPinging = mirror in state.pingingMirrors
+            val pingResult = state.pingResults[mirror]
+            val isCustom = mirror !in AppSettings.DEFAULT_MIRRORS
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (isSelected) RezkaUiPalette.Elevated else Color.Transparent
+                    )
+                    .clickable { onSelectMirror(mirror) }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(
+                    selected = isSelected,
+                    onClick = { onSelectMirror(mirror) },
+                    colors = RadioButtonDefaults.colors(
+                        selectedColor = RezkaUiPalette.Accent,
+                        unselectedColor = RezkaUiPalette.TextSecondary
+                    )
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = mirror,
+                        color = RezkaUiPalette.TextPrimary,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (pingResult != null) {
+                        Text(
+                            text = if (pingResult.reachable) {
+                                "Доступно • ${pingResult.latencyMs} мс"
+                            } else {
+                                "Недоступно"
+                            },
+                            fontSize = 11.sp,
+                            color = if (pingResult.reachable) {
+                                RezkaUiPalette.Success
+                            } else {
+                                RezkaUiPalette.Error
+                            }
+                        )
+                    }
+                }
+
+                if (isPinging) {
+                    CircularProgressIndicator(
+                        color = RezkaUiPalette.Accent,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp)
+                            .size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    TextButton(onClick = { onPingMirror(mirror) }) {
+                        Text(
+                            text = "Проверить",
+                            color = RezkaUiPalette.Accent,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                if (isCustom && state.settings.customMirrors.size > 1) {
+                    IconButton(
+                        onClick = { onRemoveMirror(mirror) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "Удалить зеркало",
+                            tint = RezkaUiPalette.TextSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = newMirrorInput,
+                onValueChange = onNewMirrorInputChange,
+                modifier = Modifier.weight(1f),
+                placeholder = {
+                    Text("https://example.mirror/", fontSize = 13.sp, color = RezkaUiPalette.TextSecondary)
+                },
+                label = { Text("Добавить зеркало", fontSize = 12.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(10.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = RezkaUiPalette.Background,
+                    unfocusedContainerColor = RezkaUiPalette.Background,
+                    focusedBorderColor = RezkaUiPalette.Accent,
+                    unfocusedBorderColor = RezkaUiPalette.Border,
+                    focusedTextColor = RezkaUiPalette.TextPrimary,
+                    unfocusedTextColor = RezkaUiPalette.TextPrimary,
+                    focusedLabelColor = RezkaUiPalette.Accent,
+                    unfocusedLabelColor = RezkaUiPalette.TextSecondary,
+                    cursorColor = RezkaUiPalette.Accent
+                )
+            )
+            Button(
+                onClick = onAddMirror,
+                enabled = newMirrorInput.isNotBlank(),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RezkaUiPalette.Accent,
+                    contentColor = onAccentColor
+                )
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Добавить",
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlayerSubtitlesSettingsCard(
+    settings: UserSettings,
+    qualityOptions: List<String>,
+    seekStepOptions: List<Int>,
+    subtitleSizeOptions: List<Pair<Float, String>>,
+    subtitleBgOpacityOptions: List<Pair<Float, String>>,
+    onAccentColor: Color,
+    onSelectQuality: (String) -> Unit,
+    onSelectSeekStep: (Int) -> Unit,
+    onSelectSubtitleScale: (Float) -> Unit,
+    onSelectSubtitleBgOpacity: (Float) -> Unit,
+    onToggleAutoPlayNext: (Boolean) -> Unit,
+    onToggleExternalPlayer: (Boolean) -> Unit
+) {
+    SettingsCard(title = "Плеер и субтитры") {
+        Text(
+            text = "Предпочитаемое качество",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            qualityOptions.forEach { quality ->
+                val selected = settings.preferredQuality == quality
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectQuality(quality) },
+                    label = { Text(quality, style = MaterialTheme.typography.labelMedium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = RezkaUiPalette.Background,
+                        labelColor = RezkaUiPalette.TextSecondary,
+                        selectedContainerColor = RezkaUiPalette.Accent,
+                        selectedLabelColor = onAccentColor
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                    )
+                )
+            }
+        }
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        Text(
+            text = "Шаг перемотки двойным тапом",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            seekStepOptions.forEach { seconds ->
+                val selected = settings.seekStepSeconds == seconds
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectSeekStep(seconds) },
+                    label = { Text("$seconds с", style = MaterialTheme.typography.labelMedium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = RezkaUiPalette.Background,
+                        labelColor = RezkaUiPalette.TextSecondary,
+                        selectedContainerColor = RezkaUiPalette.Accent,
+                        selectedLabelColor = onAccentColor
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                    )
+                )
+            }
+        }
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        Text(
+            text = "Размер субтитров",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            subtitleSizeOptions.forEach { (scale, label) ->
+                val selected = abs(settings.subtitleTextScale - scale) < 0.01f
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectSubtitleScale(scale) },
+                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = RezkaUiPalette.Background,
+                        labelColor = RezkaUiPalette.TextSecondary,
+                        selectedContainerColor = RezkaUiPalette.Accent,
+                        selectedLabelColor = onAccentColor
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                    )
+                )
+            }
+        }
+
+        Text(
+            text = "Фон субтитров",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            subtitleBgOpacityOptions.forEach { (opacity, label) ->
+                val selected = abs(settings.subtitleBgOpacity - opacity) < 0.03f
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectSubtitleBgOpacity(opacity) },
+                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = RezkaUiPalette.Background,
+                        labelColor = RezkaUiPalette.TextSecondary,
+                        selectedContainerColor = RezkaUiPalette.Accent,
+                        selectedLabelColor = onAccentColor
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                    )
+                )
+            }
+        }
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        SettingsSwitchRow(
+            title = "Автопереход к следующей серии",
+            subtitle = "Запускает следующую серию через 5 секунд после конца",
+            checked = settings.autoPlayNextEpisode,
+            onCheckedChange = onToggleAutoPlayNext
+        )
+        SettingsSwitchRow(
+            title = "Использовать внешний плеер",
+            subtitle = "Открывать видео в MX Player / VLC по умолчанию",
+            checked = settings.useExternalPlayer,
+            onCheckedChange = onToggleExternalPlayer
+        )
+    }
+}
+
+@Composable
+private fun DownloadsCacheSettingsCard(
+    settings: UserSettings,
+    userAgentInput: String,
+    onUserAgentInputChange: (String) -> Unit,
+    onAccentColor: Color,
+    onSelectDownloadThreads: (Int) -> Unit,
+    onToggleWifiOnly: (Boolean) -> Unit,
+    onToggleExternalDownloader: (Boolean) -> Unit,
+    onResetUserAgent: () -> Unit,
+    onSaveUserAgent: () -> Unit,
+    onClearCache: () -> Unit
+) {
+    SettingsCard(title = "Загрузки и кэш") {
+        Text(
+            text = "Потоки загрузки: ${settings.downloadThreads}",
+            style = MaterialTheme.typography.bodyMedium,
+            color = RezkaUiPalette.TextPrimary,
+            fontWeight = FontWeight.Medium
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (1..4).forEach { count ->
+                val selected = settings.downloadThreads == count
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectDownloadThreads(count) },
+                    label = { Text("$count", style = MaterialTheme.typography.labelMedium) },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = RezkaUiPalette.Background,
+                        labelColor = RezkaUiPalette.TextSecondary,
+                        selectedContainerColor = RezkaUiPalette.Accent,
+                        selectedLabelColor = onAccentColor
+                    ),
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                    )
+                )
+            }
+        }
+
+        SettingsSwitchRow(
+            title = "Скачивать только по Wi-Fi",
+            subtitle = "Очередь ждёт подключения без тарификации",
+            checked = settings.wifiOnlyDownloads,
+            onCheckedChange = onToggleWifiOnly
+        )
+        SettingsSwitchRow(
+            title = "Использовать внешний загрузчик",
+            subtitle = "Передавать ссылку в 1DM / ADM вместо встроенного",
+            checked = settings.useExternalDownloader,
+            onCheckedChange = onToggleExternalDownloader
+        )
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        OutlinedTextField(
+            value = userAgentInput,
+            onValueChange = onUserAgentInputChange,
+            label = { Text("User-Agent") },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 2,
+            maxLines = 4,
+            shape = RoundedCornerShape(10.dp),
+            textStyle = MaterialTheme.typography.bodySmall,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = RezkaUiPalette.Background,
+                unfocusedContainerColor = RezkaUiPalette.Background,
+                focusedBorderColor = RezkaUiPalette.Accent,
+                unfocusedBorderColor = RezkaUiPalette.Border,
+                focusedTextColor = RezkaUiPalette.TextPrimary,
+                unfocusedTextColor = RezkaUiPalette.TextPrimary,
+                focusedLabelColor = RezkaUiPalette.Accent,
+                unfocusedLabelColor = RezkaUiPalette.TextSecondary,
+                cursorColor = RezkaUiPalette.Accent
+            )
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End
+        ) {
+            TextButton(onClick = onResetUserAgent) {
+                Text("По умолчанию", color = RezkaUiPalette.TextSecondary, fontSize = 12.sp)
+            }
+            Button(
+                onClick = onSaveUserAgent,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = RezkaUiPalette.Accent,
+                    contentColor = onAccentColor
+                )
+            ) {
+                Text("Сохранить", fontSize = 12.sp)
+            }
+        }
+
+        HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+
+        OutlinedButton(
+            onClick = onClearCache,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, RezkaUiPalette.Border)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CleaningServices,
+                contentDescription = null,
+                tint = RezkaUiPalette.TextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Очистить кэш страниц и HTTP", color = RezkaUiPalette.TextPrimary)
+        }
+    }
+}
+
+@Composable
+private fun UpdatesSettingsCard(
+    state: SettingsUiState,
+    onAccentColor: Color,
+    onCheckForUpdates: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onOpenGitHub: (String) -> Unit
+) {
+    SettingsCard(title = "Обновления") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "RezkaFlow v${BuildConfig.VERSION_NAME}",
+                    color = RezkaUiPalette.TextPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.bodyLarge
+                )
+                Text(
+                    text = "Проверка релизов на GitHub",
+                    fontSize = 11.sp,
+                    color = RezkaUiPalette.TextSecondary
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = onCheckForUpdates,
+            enabled = !state.isCheckingUpdate && !state.isDownloadingUpdate,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, RezkaUiPalette.Border)
+        ) {
+            if (state.isCheckingUpdate) {
+                CircularProgressIndicator(
+                    color = RezkaUiPalette.Accent,
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Проверка...", color = RezkaUiPalette.TextPrimary)
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.TextPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Проверить обновления", color = RezkaUiPalette.TextPrimary)
+            }
+        }
+
+        if (!state.updateError.isNullOrBlank()) {
+            Text(
+                text = state.updateError.orEmpty(),
+                color = RezkaUiPalette.Error,
+                fontSize = 12.sp
+            )
+        }
+
+        val info = state.updateInfo
+        if (state.updateCheckedOnce && info != null && !info.isNewer && state.updateError == null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = RezkaUiPalette.Success,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "У вас установлена актуальная версия",
+                    color = RezkaUiPalette.Success,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+
+        if (info != null && info.isNewer) {
+            UpdateAvailableCard(
+                info = info,
+                isDownloading = state.isDownloadingUpdate,
+                downloadProgress = state.updateDownloadProgress,
+                isDownloaded = state.downloadedUpdateFile?.exists() == true,
+                onAccentColor = onAccentColor,
+                onDownloadAndInstall = onDownloadAndInstall,
+                onOpenGitHub = { onOpenGitHub(info.htmlUrl) }
+            )
+        }
     }
 }
 
@@ -1336,23 +1614,61 @@ private fun ThemeModePreviewCard(
     modifier: Modifier = Modifier
 ) {
     val cardShape = RoundedCornerShape(12.dp)
-    val borderColor = if (selected) accentColor else RezkaUiPalette.Border
-    val containerColor = if (selected) {
-        accentColor.copy(alpha = if (RezkaUiPalette.IsLight) 0.08f else 0.14f)
+    val isLight = RezkaUiPalette.IsLight
+    val defaultBorder = RezkaUiPalette.Border
+    val defaultContainer = RezkaUiPalette.Background
+    val textPrimary = RezkaUiPalette.TextPrimary
+    val textSecondary = RezkaUiPalette.TextSecondary
+    val onAccent = RezkaUiPalette.OnAccent
+
+    val targetContainer = if (selected) {
+        accentColor.copy(alpha = if (isLight) 0.08f else 0.14f)
     } else {
-        RezkaUiPalette.Background
+        defaultContainer
     }
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) accentColor else defaultBorder,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "theme_card_border_color"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = targetContainer,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "theme_card_container_color"
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (selected) 2.dp else 1.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        label = "theme_card_border_width"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.02f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "theme_card_selected_scale"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) textPrimary else textSecondary,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "theme_card_label_color"
+    )
 
     Column(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(cardShape)
             .background(containerColor)
             .border(
-                width = if (selected) 2.dp else 1.dp,
+                width = borderWidth,
                 color = borderColor,
                 shape = cardShape
             )
-            .clickable(onClick = onClick)
+            .bounceClick(scaleDown = 0.96f, onClick = onClick)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1375,12 +1691,18 @@ private fun ThemeModePreviewCard(
                 text = mode.label,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) RezkaUiPalette.TextPrimary else RezkaUiPalette.TextSecondary,
+                color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (selected) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = selected,
+                enter = scaleIn(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                ) + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
                 Box(
                     modifier = Modifier
                         .size(18.dp)
@@ -1391,7 +1713,7 @@ private fun ThemeModePreviewCard(
                     Icon(
                         imageVector = Icons.Rounded.Check,
                         contentDescription = "Выбрано",
-                        tint = RezkaUiPalette.OnAccent,
+                        tint = onAccent,
                         modifier = Modifier.size(12.dp)
                     )
                 }

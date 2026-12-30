@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -39,8 +40,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -51,7 +50,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -78,6 +76,7 @@ import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.SubtitleTrack
 import com.rezkamodern.domain.model.VideoStream
 import com.rezkamodern.domain.model.VoiceItem
+import com.rezkamodern.ui.components.bounceClick
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
 
@@ -173,12 +172,14 @@ fun StreamPickerBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = 580.dp,
         containerColor = RezkaUiPalette.Elevated,
         contentColor = RezkaUiPalette.TextPrimary
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 580.dp)
                 .heightIn(max = maxHeight)
         ) {
             // Sheet Header
@@ -210,6 +211,7 @@ fun StreamPickerBottomSheet(
                 ) {
                     Row(
                         modifier = Modifier
+                            .bounceClick(onClick = onOpenDownloads)
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 if (activeFilmDownloadCount > 0) {
@@ -227,7 +229,6 @@ fun StreamPickerBottomSheet(
                                 },
                                 RoundedCornerShape(10.dp)
                             )
-                            .clickable(onClick = onOpenDownloads)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -890,36 +891,41 @@ fun StreamPickerBottomSheet(
                     }
                 }
 
-                Button(
-                    onClick = primaryClick,
-                    enabled = primaryEnabled,
+                val primaryContainerColor = when {
+                    !primaryEnabled -> RezkaUiPalette.Border
+                    smartTask?.status == DownloadStatus.COMPLETED -> RezkaUiPalette.Success
+                    else -> RezkaUiPalette.Accent
+                }
+                val primaryContentColor = when {
+                    !primaryEnabled -> RezkaUiPalette.TextSecondary
+                    smartTask?.status == DownloadStatus.COMPLETED -> Color.White
+                    else -> RezkaUiPalette.OnAccent
+                }
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (smartTask?.status == DownloadStatus.COMPLETED) {
-                            RezkaUiPalette.Success
-                        } else {
-                            RezkaUiPalette.Accent
-                        },
-                        contentColor = if (smartTask?.status == DownloadStatus.COMPLETED) {
-                            Color.White
-                        } else {
-                            RezkaUiPalette.OnAccent
-                        },
-                        disabledContainerColor = RezkaUiPalette.Border,
-                        disabledContentColor = RezkaUiPalette.TextSecondary
-                    )
+                        .height(48.dp)
+                        .bounceClick(
+                            enabled = primaryEnabled,
+                            scaleDown = 0.96f,
+                            onClick = primaryClick
+                        )
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(primaryContainerColor)
+                        .padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
                 ) {
                     Icon(
                         imageVector = primaryIcon,
                         contentDescription = null,
+                        tint = primaryContentColor,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = primaryLabel,
+                        color = primaryContentColor,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -927,53 +933,82 @@ fun StreamPickerBottomSheet(
                     )
                 }
 
+                val secondaryEnabled = !actionUrl.isNullOrBlank()
+                val secondaryTint = if (secondaryEnabled) {
+                    RezkaUiPalette.TextPrimary
+                } else {
+                    RezkaUiPalette.TextSecondary.copy(alpha = 0.5f)
+                }
+                val secondaryBorder = if (secondaryEnabled) {
+                    RezkaUiPalette.Border
+                } else {
+                    RezkaUiPalette.Border.copy(alpha = 0.5f)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (mode == StreamPickerMode.WATCH) onExternalPlayer() else onExternalDownloader()
-                        },
-                        enabled = !actionUrl.isNullOrBlank(),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, RezkaUiPalette.Border)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .bounceClick(
+                                enabled = secondaryEnabled,
+                                scaleDown = 0.96f,
+                                onClick = {
+                                    if (mode == StreamPickerMode.WATCH) onExternalPlayer() else onExternalDownloader()
+                                }
+                            )
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, secondaryBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = null,
-                            tint = RezkaUiPalette.TextPrimary,
+                            tint = secondaryTint,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (mode == StreamPickerMode.WATCH) "Внешний плеер" else "1DM / ADM",
-                            color = RezkaUiPalette.TextPrimary,
+                            color = secondaryTint,
                             fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    OutlinedButton(
-                        onClick = { actionUrl?.let(onCopyLink) },
-                        enabled = !actionUrl.isNullOrBlank(),
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, RezkaUiPalette.Border)
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .bounceClick(
+                                enabled = secondaryEnabled,
+                                scaleDown = 0.96f,
+                                onClick = { actionUrl?.let(onCopyLink) }
+                            )
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, secondaryBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            tint = RezkaUiPalette.TextPrimary,
+                            tint = secondaryTint,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "Копировать ссылку",
-                            color = RezkaUiPalette.TextPrimary,
+                            color = secondaryTint,
                             fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1164,6 +1199,11 @@ private fun EpisodePill(
     Box(
         modifier = Modifier
             .height(40.dp)
+            .bounceClick(
+                scaleDown = 0.93f,
+                hapticEnabled = false,
+                onClick = onClick
+            )
             .clip(RoundedCornerShape(10.dp))
             .background(
                 if (isHighlighted) RezkaUiPalette.Accent else RezkaUiPalette.Surface
@@ -1181,7 +1221,6 @@ private fun EpisodePill(
                 },
                 shape = RoundedCornerShape(10.dp)
             )
-            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier

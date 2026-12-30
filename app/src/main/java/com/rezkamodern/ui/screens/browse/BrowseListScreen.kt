@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,9 +69,11 @@ import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
 import com.rezkamodern.ui.components.QuickPreviewSheet
 import com.rezkamodern.ui.components.ShimmerFilmGrid
+import com.rezkamodern.ui.components.StaggeredEntrance
+import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
 import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
+import com.rezkamodern.ui.navigation.LocalNavigateToFilm
 import com.rezkamodern.ui.navigation.RezkaUiPalette
-import com.rezkamodern.ui.navigation.adaptiveGridColumns
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -239,7 +240,9 @@ fun BrowseListScreen(
 
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val localBookmarkUrls by viewModel.localBookmarkUrls.collectAsStateWithLifecycle()
-    val columns = adaptiveGridColumns(LocalConfiguration.current.screenWidthDp)
+    val adaptive = LocalAdaptiveSpec.current
+    val navigateToFilm = LocalNavigateToFilm.current
+    val columns = adaptive.gridColumns
     val navDockBottomPadding = LocalNavDockBottomPadding.current
     val context = LocalContext.current
     val gridState = rememberLazyGridState()
@@ -318,8 +321,8 @@ fun BrowseListScreen(
                     columns = GridCells.Fixed(columns),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 12.dp,
-                        end = 12.dp,
+                        start = adaptive.horizontalPadding,
+                        end = adaptive.horizontalPadding,
                         top = 12.dp,
                         bottom = navDockBottomPadding + 24.dp
                     ),
@@ -362,16 +365,23 @@ fun BrowseListScreen(
                         }
 
                         else -> {
-                            items(
+                            itemsIndexed(
                                 items = uiState.films,
-                                key = { it.url }
-                            ) { film ->
-                                FilmCard(
-                                    film = film,
-                                    isBookmarked = film.url in localBookmarkUrls,
-                                    onClick = { onFilmClick(film.url) },
-                                    onLongClick = { previewFilm = film }
-                                )
+                                key = { _, film -> film.url }
+                            ) { index, film ->
+                                val sharedKey = "browse_${film.url}"
+                                StaggeredEntrance(
+                                    index = index,
+                                    modifier = Modifier.animateItem()
+                                ) {
+                                    FilmCard(
+                                        film = film,
+                                        isBookmarked = film.url in localBookmarkUrls,
+                                        sharedPosterKey = sharedKey,
+                                        onClick = { navigateToFilm(film, film.url, sharedKey) },
+                                        onLongClick = { previewFilm = film }
+                                    )
+                                }
                             }
 
                             if (uiState.isLoadingMore) {
@@ -401,7 +411,7 @@ fun BrowseListScreen(
                 exit = fadeOut() + scaleOut(),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = navDockBottomPadding + 16.dp)
+                    .padding(end = adaptive.horizontalPadding, bottom = navDockBottomPadding + 16.dp)
             ) {
                 SmallFloatingActionButton(
                     onClick = {
@@ -425,7 +435,7 @@ fun BrowseListScreen(
                 hostState = snackbarHostState,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = adaptive.horizontalPadding)
                     .padding(bottom = navDockBottomPadding + 12.dp)
             ) { data ->
                 Snackbar(
@@ -449,7 +459,7 @@ fun BrowseListScreen(
             isBookmarked = film.url in localBookmarkUrls,
             onOpen = {
                 previewFilm = null
-                onFilmClick(film.url)
+                navigateToFilm(film, film.url, "browse_${film.url}")
             },
             onToggleBookmark = {
                 viewModel.toggleLocalBookmark(film)

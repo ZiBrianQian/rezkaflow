@@ -3,6 +3,10 @@ package com.rezkamodern.ui.components
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -62,9 +66,11 @@ fun FilmCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isBookmarked: Boolean = false,
-    onLongClick: (() -> Unit)? = null
+    onLongClick: (() -> Unit)? = null,
+    sharedPosterKey: String? = null
 ) {
-    val cardShape = RoundedCornerShape(12.dp)
+    val cornerRadius = 14.dp
+    val cardShape = RoundedCornerShape(cornerRadius)
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -82,6 +88,15 @@ fun FilmCard(
     val subtitle = remember(film.year, film.country, film.genre) {
         val parts = listOf(film.year, film.country).filter { it.isNotBlank() }
         if (parts.isNotEmpty()) parts.joinToString(" • ") else film.genre
+    }
+
+    val isLight = RezkaColors.IsLight
+    val innerRimBrush = remember(isLight) {
+        Brush.verticalGradient(
+            0.0f to if (isLight) Color.White.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.22f),
+            0.35f to if (isLight) Color.Transparent else Color.White.copy(alpha = 0.04f),
+            1.0f to Color.Transparent
+        )
     }
 
     Column(
@@ -110,6 +125,7 @@ fun FilmCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
+                .rezkaSharedPoster(sharedPosterKey, cornerRadius)
                 .clip(cardShape)
                 .background(RezkaColors.Surface)
                 .border(width = 1.dp, color = RezkaColors.Border, shape = cardShape)
@@ -154,6 +170,13 @@ fun FilmCard(
                     )
             )
 
+            // Subtle inner highlight rim for dimensional glass depth
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(width = 0.75.dp, brush = innerRimBrush, shape = cardShape)
+            )
+
             // Top badges: HDRezka signature color-coded ribbon + KP rating badge
             Row(
                 modifier = Modifier
@@ -183,11 +206,18 @@ fun FilmCard(
                 }
             }
 
-            if (isBookmarked) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isBookmarked,
+                enter = scaleIn(
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                ) + fadeIn(),
+                exit = scaleOut() + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
                         .size(22.dp)
                         .clip(CircleShape)
                         .background(Color(0xCC0D1117))
@@ -254,10 +284,12 @@ fun FilmListRowCard(
     isBookmarked: Boolean = false,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sharedPosterKey: String? = null
 ) {
     val rowShape = RoundedCornerShape(14.dp)
-    val posterShape = RoundedCornerShape(10.dp)
+    val posterCorner = 10.dp
+    val posterShape = RoundedCornerShape(posterCorner)
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -310,6 +342,7 @@ fun FilmListRowCard(
             modifier = Modifier
                 .width(68.dp)
                 .height(102.dp)
+                .rezkaSharedPoster(sharedPosterKey, posterCorner)
                 .clip(posterShape)
                 .background(RezkaColors.SurfaceElevated)
                 .border(0.5.dp, RezkaColors.Border, posterShape),
@@ -353,7 +386,13 @@ fun FilmListRowCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (isBookmarked) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isBookmarked,
+                    enter = scaleIn(
+                        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy)
+                    ) + fadeIn(),
+                    exit = scaleOut() + fadeOut()
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Bookmark,
                         contentDescription = "В избранном",

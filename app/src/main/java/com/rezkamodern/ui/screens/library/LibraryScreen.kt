@@ -21,13 +21,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -45,7 +45,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,10 +57,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -80,7 +75,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,10 +97,13 @@ import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
 import com.rezkamodern.ui.components.QuickPreviewSheet
+import com.rezkamodern.ui.components.RezkaSegmentedTabs
 import com.rezkamodern.ui.components.ShimmerFilmGrid
+import com.rezkamodern.ui.components.StaggeredEntrance
+import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
 import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
+import com.rezkamodern.ui.navigation.LocalNavigateToFilm
 import com.rezkamodern.ui.navigation.RezkaUiPalette
-import com.rezkamodern.ui.navigation.adaptiveGridColumns
 import com.rezkamodern.ui.navigation.formatDurationMs
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import com.rezkamodern.ui.screens.settings.LoginDialog
@@ -138,7 +135,10 @@ fun LibraryScreen(
     val localBookmarkUrls = remember(localBookmarks) { localBookmarks.map { it.url }.toSet() }
 
     val context = LocalContext.current
-    val columns = adaptiveGridColumns(LocalConfiguration.current.screenWidthDp)
+    val adaptive = LocalAdaptiveSpec.current
+    val navigateToFilm = LocalNavigateToFilm.current
+    val columns = adaptive.gridColumns
+    val horizontalPadding = adaptive.horizontalPadding
     val navDockBottom = LocalNavDockBottomPadding.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -248,45 +248,29 @@ fun LibraryScreen(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
                 color = RezkaUiPalette.TextPrimary,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp)
+                modifier = Modifier.padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = 12.dp,
+                    bottom = 8.dp
+                )
             )
 
             val activeTabIndex = pagerState.currentPage.coerceIn(0, tabs.lastIndex)
-            TabRow(
-                selectedTabIndex = activeTabIndex,
-                containerColor = RezkaUiPalette.Background,
-                contentColor = RezkaUiPalette.TextPrimary,
-                indicator = { tabPositions ->
-                    if (tabPositions.isNotEmpty()) {
-                        TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(tabPositions[activeTabIndex]),
-                            color = RezkaUiPalette.Accent
-                        )
-                    }
+            val pageOffset = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                .coerceIn(0f, tabs.lastIndex.toFloat())
+            RezkaSegmentedTabs(
+                tabs = tabs,
+                pageOffset = pageOffset,
+                selectedIndex = activeTabIndex,
+                onSelect = { index ->
+                    viewModel.selectTab(index)
+                    scope.launch { pagerState.animateScrollToPage(index) }
                 },
-                divider = { HorizontalDivider(color = RezkaUiPalette.Border) }
-            ) {
-                tabs.forEachIndexed { index, label ->
-                    val selected = activeTabIndex == index
-                    Tab(
-                        selected = selected,
-                        onClick = {
-                            viewModel.selectTab(index)
-                            scope.launch { pagerState.animateScrollToPage(index) }
-                        },
-                        text = {
-                            Text(
-                                text = label,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        selectedContentColor = RezkaUiPalette.TextPrimary,
-                        unselectedContentColor = RezkaUiPalette.TextSecondary
-                    )
-                }
-            }
+                modifier = Modifier
+                    .padding(horizontal = horizontalPadding, vertical = 4.dp)
+                    .widthIn(max = if (adaptive.isExpanded) 520.dp else Dp.Unspecified)
+            )
 
             HorizontalPager(
                 state = pagerState,
@@ -298,6 +282,8 @@ fun LibraryScreen(
                         watchLaterItems = state.watchLaterItems,
                         isLoggedIn = state.userSettings.isLoggedIn,
                         isRefreshing = state.isLoadingWatchLater,
+                        isExpanded = adaptive.isExpanded,
+                        horizontalPadding = horizontalPadding,
                         navDockBottom = navDockBottom,
                         onRefresh = viewModel::refreshContinue,
                         onResume = openProgress,
@@ -310,6 +296,8 @@ fun LibraryScreen(
                         localBookmarks = localBookmarks,
                         localBookmarkUrls = localBookmarkUrls,
                         columns = columns,
+                        isExpanded = adaptive.isExpanded,
+                        horizontalPadding = horizontalPadding,
                         navDockBottom = navDockBottom,
                         onLoginClick = {
                             viewModel.clearLoginError()
@@ -318,12 +306,16 @@ fun LibraryScreen(
                         onSelectCategory = viewModel::selectBookmarkCategory,
                         onRefresh = viewModel::refreshBookmarks,
                         onLoadMore = viewModel::loadMoreBookmarks,
-                        onFilmClick = onFilmClick,
+                        onFilmClick = { film ->
+                            navigateToFilm(film, film.url, "lib_${film.url}")
+                        },
                         onFilmLongClick = { film -> previewFilm = film }
                     )
 
                     2 -> UpdatesTab(
                         state = state,
+                        isExpanded = adaptive.isExpanded,
+                        horizontalPadding = horizontalPadding,
                         navDockBottom = navDockBottom,
                         onRefresh = { viewModel.loadSeriesUpdates(isRefresh = true) },
                         onRetry = { viewModel.loadSeriesUpdates(isRefresh = false) },
@@ -342,7 +334,7 @@ fun LibraryScreen(
             isBookmarked = isBookmarked,
             onOpen = {
                 previewFilm = null
-                onFilmClick(film.url)
+                navigateToFilm(film, film.url, "lib_${film.url}")
             },
             onToggleBookmark = {
                 val wasBookmarked = film.url in localBookmarkUrls
@@ -400,6 +392,8 @@ private fun ContinueTab(
     watchLaterItems: List<WatchLaterItem>,
     isLoggedIn: Boolean,
     isRefreshing: Boolean,
+    isExpanded: Boolean,
+    horizontalPadding: Dp,
     navDockBottom: Dp,
     onRefresh: () -> Unit,
     onResume: (WatchProgressInfo) -> Unit,
@@ -417,59 +411,81 @@ private fun ContinueTab(
                 subtitle = "Начните смотреть фильм или сериал — прогресс сохранится локально даже без интернета",
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp + navDockBottom)
+                    .padding(
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = 24.dp,
+                        bottom = 24.dp + navDockBottom
+                    )
             )
         } else {
-            LazyColumn(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(if (isExpanded) 2 else 1),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 16.dp,
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = 12.dp,
                     bottom = 24.dp + navDockBottom
                 ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (watchHistory.isNotEmpty()) {
-                    item(key = "local_history_header") {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "local_history_header") {
                         Text(
                             text = "Локальная история (доступна офлайн)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = RezkaUiPalette.TextPrimary,
-                            modifier = Modifier.padding(bottom = 4.dp)
+                            modifier = Modifier
+                                .padding(bottom = 2.dp)
+                                .animateItem()
                         )
                     }
-                    items(
+                    itemsIndexed(
                         items = watchHistory,
-                        key = { "hist_${it.key}" }
-                    ) { progress ->
-                        SwipeableWatchHistoryItem(
-                            progress = progress,
-                            onClick = { onResume(progress) },
-                            onRemove = { onRemoveHistory(progress) }
-                        )
+                        key = { _, it -> "hist_${it.key}" }
+                    ) { index, progress ->
+                        StaggeredEntrance(
+                            index = index,
+                            modifier = Modifier.animateItem()
+                        ) {
+                            SwipeableWatchHistoryItem(
+                                progress = progress,
+                                onClick = { onResume(progress) },
+                                onRemove = { onRemoveHistory(progress) }
+                            )
+                        }
                     }
                 }
 
                 if (isLoggedIn && watchLaterItems.isNotEmpty()) {
-                    item(key = "remote_watch_later_header") {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "remote_watch_later_header") {
                         Text(
                             text = "Смотрю позже (аккаунт)",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = RezkaUiPalette.TextPrimary,
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                            modifier = Modifier
+                                .padding(top = 10.dp, bottom = 2.dp)
+                                .animateItem()
                         )
                     }
-                    items(
+                    val histOffset = watchHistory.size
+                    itemsIndexed(
                         items = watchLaterItems,
-                        key = { "wl_${it.id}_${it.filmUrl}" }
-                    ) { item ->
-                        WatchLaterRow(
-                            item = item,
-                            onClick = { onFilmClick(item.filmUrl) }
-                        )
+                        key = { _, it -> "wl_${it.id}_${it.filmUrl}" }
+                    ) { index, item ->
+                        StaggeredEntrance(
+                            index = histOffset + index,
+                            modifier = Modifier.animateItem()
+                        ) {
+                            WatchLaterRow(
+                                item = item,
+                                onClick = { onFilmClick(item.filmUrl) }
+                            )
+                        }
                     }
                 }
             }
@@ -706,12 +722,14 @@ private fun FavoritesTab(
     localBookmarks: List<FilmItem>,
     localBookmarkUrls: Set<String>,
     columns: Int,
+    isExpanded: Boolean,
+    horizontalPadding: Dp,
     navDockBottom: Dp,
     onLoginClick: () -> Unit,
     onSelectCategory: (BookmarkCategory) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
-    onFilmClick: (String) -> Unit,
+    onFilmClick: (FilmItem) -> Unit,
     onFilmLongClick: (FilmItem) -> Unit
 ) {
     val isLoggedIn = state.userSettings.isLoggedIn
@@ -720,11 +738,23 @@ private fun FavoritesTab(
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (isLoggedIn) {
-            FavoritesSourceSwitcher(
-                localCount = localBookmarks.size,
-                selectedIndex = selectedSource,
-                onSelect = { selectedSource = it }
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 10.dp),
+                contentAlignment = if (isExpanded) Alignment.CenterStart else Alignment.Center
+            ) {
+                FavoritesSourceSwitcher(
+                    localCount = localBookmarks.size,
+                    selectedIndex = selectedSource,
+                    onSelect = { selectedSource = it },
+                    modifier = if (isExpanded) {
+                        Modifier.widthIn(max = 460.dp)
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
+                )
+            }
         }
 
         if (showRemote) {
@@ -732,6 +762,7 @@ private fun FavoritesTab(
                 state = state,
                 localBookmarkUrls = localBookmarkUrls,
                 columns = columns,
+                horizontalPadding = horizontalPadding,
                 navDockBottom = navDockBottom,
                 onSelectCategory = onSelectCategory,
                 onRefresh = onRefresh,
@@ -743,6 +774,8 @@ private fun FavoritesTab(
             LocalFavoritesGrid(
                 localBookmarks = localBookmarks,
                 columns = columns,
+                isExpanded = isExpanded,
+                horizontalPadding = horizontalPadding,
                 isLoggedIn = isLoggedIn,
                 navDockBottom = navDockBottom,
                 onLoginClick = onLoginClick,
@@ -757,12 +790,11 @@ private fun FavoritesTab(
 private fun FavoritesSourceSwitcher(
     localCount: Int,
     selectedIndex: Int,
-    onSelect: (Int) -> Unit
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+        modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(RezkaUiPalette.Surface)
             .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(12.dp))
@@ -806,18 +838,20 @@ private fun FavoritesSourceSwitcher(
 private fun LocalFavoritesGrid(
     localBookmarks: List<FilmItem>,
     columns: Int,
+    isExpanded: Boolean,
+    horizontalPadding: Dp,
     isLoggedIn: Boolean,
     navDockBottom: Dp,
     onLoginClick: () -> Unit,
-    onFilmClick: (String) -> Unit,
+    onFilmClick: (FilmItem) -> Unit,
     onFilmLongClick: (FilmItem) -> Unit
 ) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 12.dp,
-            end = 12.dp,
+            start = horizontalPadding,
+            end = horizontalPadding,
             top = if (isLoggedIn) 2.dp else 10.dp,
             bottom = 24.dp + navDockBottom
         ),
@@ -826,7 +860,21 @@ private fun LocalFavoritesGrid(
     ) {
         if (!isLoggedIn) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "cloud_sync_banner") {
-                CompactCloudSyncCard(onLoginClick = onLoginClick)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateItem(),
+                    contentAlignment = if (isExpanded) Alignment.Center else Alignment.CenterStart
+                ) {
+                    CompactCloudSyncCard(
+                        onLoginClick = onLoginClick,
+                        modifier = if (isExpanded) {
+                            Modifier.widthIn(max = 600.dp)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        }
+                    )
+                }
             }
         }
 
@@ -845,13 +893,22 @@ private fun LocalFavoritesGrid(
                 )
             }
         } else {
-            items(localBookmarks, key = { "local_${it.url}" }) { film ->
-                FilmCard(
-                    film = film,
-                    isBookmarked = true,
-                    onClick = { onFilmClick(film.url) },
-                    onLongClick = { onFilmLongClick(film) }
-                )
+            itemsIndexed(
+                items = localBookmarks,
+                key = { _, it -> "local_${it.url}" }
+            ) { index, film ->
+                StaggeredEntrance(
+                    index = index,
+                    modifier = Modifier.animateItem()
+                ) {
+                    FilmCard(
+                        film = film,
+                        sharedPosterKey = "lib_${film.url}",
+                        isBookmarked = true,
+                        onClick = { onFilmClick(film) },
+                        onLongClick = { onFilmLongClick(film) }
+                    )
+                }
             }
         }
     }
@@ -859,12 +916,12 @@ private fun LocalFavoritesGrid(
 
 @Composable
 private fun CompactCloudSyncCard(
-    onLoginClick: () -> Unit
+    onLoginClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 2.dp)
+        modifier = modifier
+            .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(RezkaUiPalette.Surface)
             .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(14.dp))
@@ -937,15 +994,16 @@ private fun RemoteBookmarksContent(
     state: LibraryUiState,
     localBookmarkUrls: Set<String>,
     columns: Int,
+    horizontalPadding: Dp,
     navDockBottom: Dp,
     onSelectCategory: (BookmarkCategory) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
-    onFilmClick: (String) -> Unit,
+    onFilmClick: (FilmItem) -> Unit,
     onFilmLongClick: (FilmItem) -> Unit
 ) {
     val gridState = rememberLazyGridState()
-    LaunchedEffect(gridState) {
+    LaunchedEffect(gridState, columns) {
         snapshotFlow {
             val info = gridState.layoutInfo
             val total = info.totalItemsCount
@@ -960,7 +1018,7 @@ private fun RemoteBookmarksContent(
     Column(modifier = Modifier.fillMaxSize()) {
         if (state.bookmarkCategories.isNotEmpty()) {
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(state.bookmarkCategories, key = { it.id }) { cat ->
@@ -1000,8 +1058,8 @@ private fun RemoteBookmarksContent(
                 columns = GridCells.Fixed(columns),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
+                    start = horizontalPadding,
+                    end = horizontalPadding,
                     top = 6.dp,
                     bottom = 24.dp + navDockBottom
                 ),
@@ -1040,13 +1098,22 @@ private fun RemoteBookmarksContent(
                     }
 
                     else -> {
-                        items(state.bookmarkFilms, key = { it.url }) { film ->
-                            FilmCard(
-                                film = film,
-                                isBookmarked = film.url in localBookmarkUrls,
-                                onClick = { onFilmClick(film.url) },
-                                onLongClick = { onFilmLongClick(film) }
-                            )
+                        itemsIndexed(
+                            items = state.bookmarkFilms,
+                            key = { _, it -> it.url }
+                        ) { index, film ->
+                            StaggeredEntrance(
+                                index = index,
+                                modifier = Modifier.animateItem()
+                            ) {
+                                FilmCard(
+                                    film = film,
+                                    sharedPosterKey = "lib_${film.url}",
+                                    isBookmarked = film.url in localBookmarkUrls,
+                                    onClick = { onFilmClick(film) },
+                                    onLongClick = { onFilmLongClick(film) }
+                                )
+                            }
                         }
                         if (state.isLoadingMoreBookmarks) {
                             item(span = { GridItemSpan(maxLineSpan) }, key = "bm_more") {
@@ -1075,6 +1142,8 @@ private fun RemoteBookmarksContent(
 @Composable
 private fun UpdatesTab(
     state: LibraryUiState,
+    isExpanded: Boolean,
+    horizontalPadding: Dp,
     navDockBottom: Dp,
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
@@ -1106,7 +1175,12 @@ private fun UpdatesTab(
                     onSecondaryAction = onOpenSettings,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp + navDockBottom)
+                        .padding(
+                            start = horizontalPadding,
+                            end = horizontalPadding,
+                            top = 24.dp,
+                            bottom = 24.dp + navDockBottom
+                        )
                 )
             }
 
@@ -1116,39 +1190,59 @@ private fun UpdatesTab(
                     subtitle = "Потяните вниз, чтобы обновить ленту новых серий",
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 24.dp + navDockBottom)
+                        .padding(
+                            start = horizontalPadding,
+                            end = horizontalPadding,
+                            top = 24.dp,
+                            bottom = 24.dp + navDockBottom
+                        )
                 )
             }
 
             else -> {
-                LazyColumn(
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(if (isExpanded) 2 else 1),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 16.dp,
+                        start = horizontalPadding,
+                        end = horizontalPadding,
+                        top = 12.dp,
                         bottom = 24.dp + navDockBottom
                     ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    var staggerBase = 0
                     state.updateGroups.forEach { group ->
-                        item(key = "upd_hdr_${group.dateLabel}") {
+                        val groupBase = staggerBase
+                        staggerBase += group.items.size
+                        item(
+                            span = { GridItemSpan(maxLineSpan) },
+                            key = "upd_hdr_${group.dateLabel}"
+                        ) {
                             Text(
                                 text = group.dateLabel,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = RezkaUiPalette.Accent,
-                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                                modifier = Modifier
+                                    .padding(top = 6.dp, bottom = 2.dp)
+                                    .animateItem()
                             )
                         }
-                        items(
+                        itemsIndexed(
                             items = group.items,
-                            key = { "upd_${group.dateLabel}_${it.filmUrl}_${it.season}_${it.episode}_${it.voiceName}" }
-                        ) { entry ->
-                            SeriesUpdateRow(
-                                entry = entry,
-                                onClick = { onFilmClick(entry.filmUrl) }
-                            )
+                            key = { _, it -> "upd_${group.dateLabel}_${it.filmUrl}_${it.season}_${it.episode}_${it.voiceName}" }
+                        ) { idx, entry ->
+                            StaggeredEntrance(
+                                index = groupBase + idx,
+                                modifier = Modifier.animateItem()
+                            ) {
+                                SeriesUpdateRow(
+                                    entry = entry,
+                                    onClick = { onFilmClick(entry.filmUrl) }
+                                )
+                            }
                         }
                     }
                 }

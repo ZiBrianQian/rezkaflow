@@ -24,12 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -76,15 +75,13 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,15 +97,20 @@ import com.rezkamodern.domain.model.FilmType
 import com.rezkamodern.domain.model.OfflineEpisodeRef
 import com.rezkamodern.player.PlayerActivity
 import com.rezkamodern.player.PlayerLaunchArgs
+import com.rezkamodern.ui.components.AmbientAuroraBackground
 import com.rezkamodern.ui.components.EmptyState
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
 import com.rezkamodern.ui.components.QuickPreviewSheet
 import com.rezkamodern.ui.components.RatingBadge
 import com.rezkamodern.ui.components.ShimmerFilmGrid
+import com.rezkamodern.ui.components.StaggeredEntrance
+import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.components.rezkaSharedPoster
+import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
 import com.rezkamodern.ui.navigation.LocalNavDockBottomPadding
+import com.rezkamodern.ui.navigation.LocalNavigateToFilm
 import com.rezkamodern.ui.navigation.RezkaUiPalette
-import com.rezkamodern.ui.navigation.adaptiveGridColumns
 import com.rezkamodern.ui.navigation.singleViewModelFactory
 import com.rezkamodern.ui.theme.RezkaColors
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -142,10 +144,15 @@ fun SearchScreen(
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val coroutineScope = rememberCoroutineScope()
-    val columns = adaptiveGridColumns(LocalConfiguration.current.screenWidthDp)
+    val adaptive = LocalAdaptiveSpec.current
+    val navigateToFilm = LocalNavigateToFilm.current
+    val columns = adaptive.gridColumns
+    val horizontalPadding = adaptive.horizontalPadding
     val dockBottomPadding = LocalNavDockBottomPadding.current
     val gridState = rememberLazyGridState()
     var previewFilm by remember { mutableStateOf<FilmItem?>(null) }
+    val bgColor = RezkaUiPalette.Background
+    val accentColor = RezkaUiPalette.Accent
 
     val playOffline: (DownloadTaskInfo) -> Unit = { task ->
         val localUri = task.contentUri ?: task.localFilePath
@@ -191,419 +198,489 @@ fun SearchScreen(
             }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(RezkaUiPalette.Background)
-            .windowInsetsPadding(WindowInsets.statusBars)
+            .background(bgColor)
     ) {
-        Text(
-            text = "Поиск",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-            color = RezkaUiPalette.TextPrimary,
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
-        )
-
-        OutlinedTextField(
-            value = uiState.query,
-            onValueChange = viewModel::onQueryChanged,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-            placeholder = {
-                Text(
-                    text = "Фильм, сериал, аниме...",
-                    color = RezkaUiPalette.TextSecondary
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = RezkaUiPalette.TextSecondary
-                )
-            },
-            trailingIcon = {
-                if (uiState.query.isNotEmpty()) {
-                    IconButton(onClick = viewModel::clearQuery) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
-                            contentDescription = "Очистить",
-                            tint = RezkaUiPalette.TextSecondary
-                        )
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(
-                onSearch = {
-                    focusManager.clearFocus()
-                    viewModel.submitSearch()
-                }
-            ),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = RezkaUiPalette.Surface,
-                unfocusedContainerColor = RezkaUiPalette.Surface,
-                focusedBorderColor = RezkaUiPalette.Accent,
-                unfocusedBorderColor = RezkaUiPalette.Border,
-                focusedTextColor = RezkaUiPalette.TextPrimary,
-                unfocusedTextColor = RezkaUiPalette.TextPrimary,
-                cursorColor = RezkaUiPalette.Accent
+                .height(250.dp)
+                .align(Alignment.TopCenter)
+        ) {
+            AmbientAuroraBackground(
+                accentColor = accentColor,
+                intensity = 0.65f,
+                modifier = Modifier.fillMaxSize()
             )
-        )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1.0f to bgColor
+                        )
+                    )
+            )
+        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.statusBars)
+        ) {
+            Text(
+                text = "Поиск",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = RezkaUiPalette.TextPrimary,
+                modifier = Modifier.padding(
+                    start = horizontalPadding,
+                    end = horizontalPadding,
+                    top = 12.dp,
+                    bottom = 8.dp
+                )
+            )
 
-        val showSuggestions = uiState.query.trim().length >= 2 &&
-            (!uiState.hasSubmittedSearch || uiState.query.trim() != uiState.submittedQuery)
-
-        when {
-            uiState.query.isBlank() -> {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 4.dp,
-                        bottom = 24.dp + dockBottomPadding
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    if (history.isNotEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "search_history_section") {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "История поиска",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = RezkaUiPalette.TextPrimary
-                                    )
-                                    TextButton(onClick = viewModel::clearHistory) {
-                                        Text(
-                                            text = "Очистить историю",
-                                            color = RezkaUiPalette.Accent,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    }
-                                }
-
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    history.forEach { query ->
-                                        InputChip(
-                                            selected = false,
-                                            onClick = {
-                                                focusManager.clearFocus()
-                                                viewModel.submitSearch(query)
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = query,
-                                                    color = RezkaUiPalette.TextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.History,
-                                                    contentDescription = null,
-                                                    tint = RezkaUiPalette.TextSecondary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            },
-                                            trailingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Удалить",
-                                                    tint = RezkaUiPalette.TextSecondary,
-                                                    modifier = Modifier
-                                                        .size(16.dp)
-                                                        .clickable { viewModel.removeHistoryItem(query) }
-                                                )
-                                            },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = InputChipDefaults.inputChipColors(
-                                                containerColor = RezkaUiPalette.Surface
-                                            ),
-                                            border = BorderStroke(1.dp, RezkaUiPalette.Border)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "discovery_header") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "Быстрый переход",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = RezkaUiPalette.TextPrimary
-                            )
-                            Text(
-                                text = "Подборки и жанры HDRezka",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = RezkaUiPalette.TextSecondary
+            OutlinedTextField(
+                value = uiState.query,
+                onValueChange = viewModel::onQueryChanged,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding),
+                placeholder = {
+                    Text(
+                        text = "Фильм, сериал, аниме...",
+                        color = RezkaUiPalette.TextSecondary
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = RezkaUiPalette.TextSecondary
+                    )
+                },
+                trailingIcon = {
+                    if (uiState.query.isNotEmpty()) {
+                        IconButton(onClick = viewModel::clearQuery) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Очистить",
+                                tint = RezkaUiPalette.TextSecondary
                             )
                         }
                     }
-
-                    items(
-                        items = quickDiscoveryTiles,
-                        key = { "discover_${it.relativePath}" }
-                    ) { tile ->
-                        DiscoveryTileCard(
-                            tile = tile,
-                            onClick = {
-                                focusManager.clearFocus()
-                                onOpenBrowse(
-                                    tile.title,
-                                    viewModel.buildDiscoveryUrl(tile.relativePath, mirrorUrl)
-                                )
-                            }
-                        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        focusManager.clearFocus()
+                        viewModel.submitSearch()
                     }
-                }
-            }
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = RezkaUiPalette.Surface,
+                    unfocusedContainerColor = RezkaUiPalette.Surface,
+                    focusedBorderColor = accentColor,
+                    unfocusedBorderColor = RezkaUiPalette.Border,
+                    focusedTextColor = RezkaUiPalette.TextPrimary,
+                    unfocusedTextColor = RezkaUiPalette.TextPrimary,
+                    cursorColor = accentColor
+                )
+            )
 
-            showSuggestions -> {
-                if (uiState.isLoadingSuggestions && uiState.suggestions.isEmpty() && offlineMatches.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            color = RezkaUiPalette.Accent,
-                            modifier = Modifier.size(26.dp),
-                            strokeWidth = 2.5.dp
-                        )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 4.dp,
-                            bottom = 24.dp + dockBottomPadding
-                        )
-                    ) {
-                        if (offlineMatches.isNotEmpty()) {
-                            item(key = "offline_matches_block") {
-                                OfflineMatchesSection(
-                                    matches = offlineMatches,
-                                    onPlayClick = playOffline,
-                                    modifier = Modifier.padding(bottom = 10.dp)
-                                )
-                            }
-                        }
+            Spacer(modifier = Modifier.height(10.dp))
 
-                        if (uiState.isLoadingSuggestions && uiState.suggestions.isEmpty()) {
-                            item(key = "sug_loading_inline") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 18.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(
-                                        color = RezkaUiPalette.Accent,
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.5.dp
-                                    )
-                                }
-                            }
-                        } else {
-                            items(
-                                items = uiState.suggestions,
-                                key = { "sug_${it.url}" }
-                            ) { item ->
-                                SearchSuggestionRow(
-                                    film = item,
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        onFilmClick(item.url)
-                                    }
-                                )
-                                HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
-                            }
-                        }
+            val showSuggestions = uiState.query.trim().length >= 2 &&
+                (!uiState.hasSubmittedSearch || uiState.query.trim() != uiState.submittedQuery)
 
-                        item(key = "full_search_cta") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        focusManager.clearFocus()
-                                        viewModel.submitSearch()
-                                    }
-                                    .padding(vertical = 14.dp, horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = RezkaUiPalette.Accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Показать все результаты для «${uiState.query.trim()}»",
-                                    color = RezkaUiPalette.Accent,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            else -> {
-                PullToRefreshBox(
-                    isRefreshing = uiState.isRefreshing,
-                    onRefresh = viewModel::refresh,
-                    modifier = Modifier.fillMaxSize()
-                ) {
+            when {
+                uiState.query.isBlank() -> {
                     LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(columns),
+                        columns = GridCells.Fixed(adaptive.discoveryColumns),
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
+                            start = horizontalPadding,
+                            end = horizontalPadding,
                             top = 4.dp,
                             bottom = 24.dp + dockBottomPadding
                         ),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        if (offlineMatches.isNotEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "offline_matches_results") {
-                                OfflineMatchesSection(
-                                    matches = offlineMatches,
-                                    onPlayClick = playOffline,
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
-                        if (uiState.results.isNotEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "search_filter_sort_chips") {
-                                SearchFilterAndSortBar(
-                                    selectedType = uiState.selectedType,
-                                    selectedSort = uiState.selectedSort,
-                                    onSelectType = viewModel::selectType,
-                                    onSelectSort = viewModel::selectSort
-                                )
-                            }
-                        }
-
-                        when {
-                            uiState.isSearching -> {
-                                item(span = { GridItemSpan(maxLineSpan) }, key = "search_shimmer") {
-                                    ShimmerFilmGrid(
-                                        columns = columns,
-                                        itemCount = columns * 3,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
-
-                            uiState.errorMessage != null && uiState.results.isEmpty() -> {
-                                item(span = { GridItemSpan(maxLineSpan) }, key = "search_error") {
-                                    ErrorState(
-                                        message = uiState.errorMessage.orEmpty(),
-                                        onRetry = viewModel::retry,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 48.dp)
-                                    )
-                                }
-                            }
-
-                            uiState.results.isEmpty() -> {
-                                item(span = { GridItemSpan(maxLineSpan) }, key = "search_empty") {
-                                    EmptyState(
-                                        title = "Ничего не найдено",
-                                        subtitle = "Попробуйте другой запрос",
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 48.dp)
-                                    )
-                                }
-                            }
-
-                            displayedResults.isEmpty() -> {
-                                item(span = { GridItemSpan(maxLineSpan) }, key = "search_filtered_empty") {
-                                    EmptyState(
-                                        title = "Нет результатов для выбранного фильтра",
-                                        subtitle = "Выберите «Все», чтобы показать все найденные материалы",
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 40.dp)
-                                    )
-                                }
-                            }
-
-                            else -> {
-                                items(
-                                    items = displayedResults,
-                                    key = { it.url }
-                                ) { film ->
-                                    FilmCard(
-                                        film = film,
-                                        isBookmarked = film.url in localBookmarkUrls,
-                                        onClick = { onFilmClick(film.url) },
-                                        onLongClick = {
-                                            focusManager.clearFocus()
-                                            previewFilm = film
+                        if (history.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "search_history_section") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp)
+                                        .animateItem()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "История поиска",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = RezkaUiPalette.TextPrimary
+                                        )
+                                        TextButton(onClick = viewModel::clearHistory) {
+                                            Text(
+                                                text = "Очистить историю",
+                                                color = accentColor,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
                                         }
+                                    }
+
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        history.forEach { query ->
+                                            InputChip(
+                                                selected = false,
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    viewModel.submitSearch(query)
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = query,
+                                                        color = RezkaUiPalette.TextPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.History,
+                                                        contentDescription = null,
+                                                        tint = RezkaUiPalette.TextSecondary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                trailingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Удалить",
+                                                        tint = RezkaUiPalette.TextSecondary,
+                                                        modifier = Modifier
+                                                            .size(16.dp)
+                                                            .clickable { viewModel.removeHistoryItem(query) }
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                colors = InputChipDefaults.inputChipColors(
+                                                    containerColor = RezkaUiPalette.Surface
+                                                ),
+                                                border = BorderStroke(1.dp, RezkaUiPalette.Border)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "discovery_header") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp, bottom = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Быстрый переход",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = RezkaUiPalette.TextPrimary
+                                )
+                                Text(
+                                    text = "Подборки и жанры HDRezka",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = RezkaUiPalette.TextSecondary
+                                )
+                            }
+                        }
+
+                        itemsIndexed(
+                            items = quickDiscoveryTiles,
+                            key = { _, it -> "discover_${it.relativePath}" }
+                        ) { index, tile ->
+                            StaggeredEntrance(
+                                index = index,
+                                modifier = Modifier.animateItem()
+                            ) {
+                                DiscoveryTileCard(
+                                    tile = tile,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        onOpenBrowse(
+                                            tile.title,
+                                            viewModel.buildDiscoveryUrl(tile.relativePath, mirrorUrl)
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                showSuggestions -> {
+                    if (uiState.isLoadingSuggestions && uiState.suggestions.isEmpty() && offlineMatches.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(
+                                color = accentColor,
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(if (adaptive.isExpanded) 2 else 1),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = horizontalPadding,
+                                end = horizontalPadding,
+                                top = 4.dp,
+                                bottom = 24.dp + dockBottomPadding
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (adaptive.isExpanded) 10.dp else 0.dp)
+                        ) {
+                            if (offlineMatches.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "offline_matches_block") {
+                                    OfflineMatchesSection(
+                                        matches = offlineMatches,
+                                        onPlayClick = playOffline,
+                                        modifier = Modifier
+                                            .padding(bottom = 10.dp)
+                                            .animateItem()
                                     )
                                 }
+                            }
 
-                                if (uiState.isLoadingMore) {
-                                    item(span = { GridItemSpan(maxLineSpan) }, key = "search_more") {
-                                        Box(
+                            if (uiState.isLoadingSuggestions && uiState.suggestions.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "sug_loading_inline") {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 18.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = accentColor,
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.5.dp
+                                        )
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(
+                                    items = uiState.suggestions,
+                                    key = { _, it -> "sug_${it.url}" }
+                                ) { index, item ->
+                                    val sharedKey = "sug_${item.url}"
+                                    StaggeredEntrance(
+                                        index = index,
+                                        modifier = Modifier.animateItem()
+                                    ) {
+                                        Column {
+                                            SearchSuggestionRow(
+                                                film = item,
+                                                sharedPosterKey = sharedKey,
+                                                asCard = adaptive.isExpanded,
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    navigateToFilm(item, item.url, sharedKey)
+                                                }
+                                            )
+                                            if (!adaptive.isExpanded) {
+                                                HorizontalDivider(color = RezkaUiPalette.Border.copy(alpha = 0.6f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "full_search_cta") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .animateItem()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .bounceClick(scaleDown = 0.98f) {
+                                            focusManager.clearFocus()
+                                            viewModel.submitSearch()
+                                        }
+                                        .padding(vertical = 14.dp, horizontal = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Показать все результаты для «${uiState.query.trim()}»",
+                                        color = accentColor,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    PullToRefreshBox(
+                        isRefreshing = uiState.isRefreshing,
+                        onRefresh = viewModel::refresh,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(columns),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                start = horizontalPadding,
+                                end = horizontalPadding,
+                                top = 4.dp,
+                                bottom = 24.dp + dockBottomPadding
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            if (offlineMatches.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "offline_matches_results") {
+                                    OfflineMatchesSection(
+                                        matches = offlineMatches,
+                                        onPlayClick = playOffline,
+                                        modifier = Modifier
+                                            .padding(vertical = 2.dp)
+                                            .animateItem()
+                                    )
+                                }
+                            }
+
+                            if (uiState.results.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "search_filter_sort_chips") {
+                                    SearchFilterAndSortBar(
+                                        selectedType = uiState.selectedType,
+                                        selectedSort = uiState.selectedSort,
+                                        onSelectType = viewModel::selectType,
+                                        onSelectSort = viewModel::selectSort
+                                    )
+                                }
+                            }
+
+                            when {
+                                uiState.isSearching -> {
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "search_shimmer") {
+                                        ShimmerFilmGrid(
+                                            columns = columns,
+                                            itemCount = columns * 3,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+
+                                uiState.errorMessage != null && uiState.results.isEmpty() -> {
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "search_error") {
+                                        ErrorState(
+                                            message = uiState.errorMessage.orEmpty(),
+                                            onRetry = viewModel::retry,
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(vertical = 18.dp),
-                                            contentAlignment = Alignment.Center
+                                                .padding(vertical = 48.dp)
+                                        )
+                                    }
+                                }
+
+                                uiState.results.isEmpty() -> {
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "search_empty") {
+                                        EmptyState(
+                                            title = "Ничего не найдено",
+                                            subtitle = "Попробуйте другой запрос",
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 48.dp)
+                                        )
+                                    }
+                                }
+
+                                displayedResults.isEmpty() -> {
+                                    item(span = { GridItemSpan(maxLineSpan) }, key = "search_filtered_empty") {
+                                        EmptyState(
+                                            title = "Нет результатов для выбранного фильтра",
+                                            subtitle = "Выберите «Все», чтобы показать все найденные материалы",
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 40.dp)
+                                        )
+                                    }
+                                }
+
+                                else -> {
+                                    itemsIndexed(
+                                        items = displayedResults,
+                                        key = { _, it -> it.url }
+                                    ) { index, film ->
+                                        val sharedKey = "search_${film.url}"
+                                        StaggeredEntrance(
+                                            index = index,
+                                            modifier = Modifier.animateItem()
                                         ) {
-                                            CircularProgressIndicator(
-                                                color = RezkaUiPalette.Accent,
-                                                modifier = Modifier.size(28.dp),
-                                                strokeWidth = 2.5.dp
+                                            FilmCard(
+                                                film = film,
+                                                sharedPosterKey = sharedKey,
+                                                isBookmarked = film.url in localBookmarkUrls,
+                                                onClick = {
+                                                    focusManager.clearFocus()
+                                                    navigateToFilm(film, film.url, sharedKey)
+                                                },
+                                                onLongClick = {
+                                                    focusManager.clearFocus()
+                                                    previewFilm = film
+                                                }
                                             )
+                                        }
+                                    }
+
+                                    if (uiState.isLoadingMore) {
+                                        item(span = { GridItemSpan(maxLineSpan) }, key = "search_more") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 18.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = accentColor,
+                                                    modifier = Modifier.size(28.dp),
+                                                    strokeWidth = 2.5.dp
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -621,10 +698,13 @@ fun SearchScreen(
             film = activePreviewFilm,
             isBookmarked = activePreviewFilm.url in localBookmarkUrls,
             onOpen = {
-                val url = activePreviewFilm.url
                 previewFilm = null
                 focusManager.clearFocus()
-                onFilmClick(url)
+                navigateToFilm(
+                    activePreviewFilm,
+                    activePreviewFilm.url,
+                    "search_${activePreviewFilm.url}"
+                )
             },
             onToggleBookmark = {
                 viewModel.toggleLocalBookmark(activePreviewFilm)
@@ -868,21 +948,37 @@ private fun OfflineMatchRow(
 @Composable
 private fun SearchSuggestionRow(
     film: FilmItem,
+    sharedPosterKey: String,
+    asCard: Boolean,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
+    val rowModifier = if (asCard) {
+        val cardShape = RoundedCornerShape(12.dp)
+        Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(RezkaUiPalette.Surface)
+            .border(1.dp, RezkaUiPalette.Border, cardShape)
+            .bounceClick(scaleDown = 0.97f, onClick = onClick)
+            .padding(10.dp)
+    } else {
+        Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(vertical = 10.dp)
+    }
+
+    Row(
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
                 .width(42.dp)
                 .height(60.dp)
+                .rezkaSharedPoster(sharedPosterKey, 8.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(RezkaUiPalette.Surface)
+                .background(RezkaUiPalette.Elevated)
                 .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(8.dp))
         ) {
             if (film.posterUrl.isNotBlank()) {
@@ -1033,7 +1129,6 @@ private fun DiscoveryTileCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val haptic = LocalHapticFeedback.current
     val shape = RoundedCornerShape(16.dp)
     val deepEnd = remember(tile.color) {
         Color(
@@ -1048,21 +1143,27 @@ private fun DiscoveryTileCard(
         modifier = modifier
             .fillMaxWidth()
             .height(92.dp)
+            .bounceClick(scaleDown = 0.94f, onClick = onClick)
             .clip(shape)
             .background(
                 Brush.linearGradient(
                     colors = listOf(tile.color, deepEnd)
                 )
             )
+            .background(
+                Brush.linearGradient(
+                    0.0f to Color.White.copy(alpha = 0.24f),
+                    0.42f to Color.White.copy(alpha = 0.06f),
+                    0.75f to Color.Transparent,
+                    start = Offset.Zero,
+                    end = Offset(280f, 180f)
+                )
+            )
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = 0.18f),
+                color = Color.White.copy(alpha = 0.20f),
                 shape = shape
             )
-            .clickable {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onClick()
-            }
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Icon(
@@ -1083,7 +1184,7 @@ private fun DiscoveryTileCard(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f)),
+                    .background(Color.White.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(

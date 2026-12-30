@@ -1,6 +1,9 @@
 package com.rezkamodern.ui.screens.home
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,28 +16,32 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.rezkamodern.domain.model.CategoriesCatalog
 import com.rezkamodern.ui.components.ErrorState
+import com.rezkamodern.ui.components.bounceClick
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -50,177 +57,236 @@ fun CategoryFilterSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val surfaceColor = RezkaUiPalette.Surface
+    val textPrimary = RezkaUiPalette.TextPrimary
+    val textSecondary = RezkaUiPalette.TextSecondary
+    val accent = RezkaUiPalette.Accent
+    val borderColor = RezkaUiPalette.Border
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = RezkaUiPalette.Elevated,
-        contentColor = RezkaUiPalette.TextPrimary,
+        sheetMaxWidth = 560.dp,
+        containerColor = surfaceColor,
+        contentColor = textPrimary,
         dragHandle = {
             BottomSheetDefaults.DragHandle(
-                color = RezkaUiPalette.TextSecondary.copy(alpha = 0.45f)
+                color = textSecondary.copy(alpha = 0.45f)
             )
         }
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 580.dp)
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 560.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 580.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp)
             ) {
-                Text(
-                    text = "Жанры и подборки",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = RezkaUiPalette.TextPrimary
-                )
-                if (selectedCategoryPath != null) {
-                    TextButton(
-                        onClick = {
-                            onClearCategory()
-                            onDismiss()
-                        },
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = RezkaUiPalette.Accent
-                        )
-                    ) {
-                        Text(
-                            text = "Сбросить",
-                            fontWeight = FontWeight.SemiBold,
-                            color = RezkaUiPalette.Accent
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = RezkaUiPalette.Border)
-            Spacer(modifier = Modifier.height(12.dp))
-
-            when {
-                isLoading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(220.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(color = RezkaUiPalette.Accent)
-                    }
-                }
-
-                errorMessage != null -> {
-                    ErrorState(
-                        message = errorMessage,
-                        onRetry = onRetry,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Жанры и подборки",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = textPrimary
                     )
+                    if (selectedCategoryPath != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(accent.copy(alpha = 0.12f))
+                                .bounceClick(
+                                    scaleDown = 0.93f,
+                                    onClick = {
+                                        onClearCategory()
+                                        onDismiss()
+                                    }
+                                )
+                                .semantics { role = Role.Button }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Сбросить",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent
+                            )
+                        }
+                    }
                 }
 
-                catalog != null && catalog.groups.isNotEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
-                    ) {
-                        catalog.groups.forEach { group ->
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = group.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = RezkaUiPalette.TextPrimary
-                                    )
-                                    if (group.url.isNotBlank()) {
-                                        TextButton(
-                                            onClick = {
-                                                onSelectCategory(group.title, group.url)
-                                                onDismiss()
-                                            },
-                                            colors = ButtonDefaults.textButtonColors(
-                                                contentColor = RezkaUiPalette.Accent
-                                            )
-                                        ) {
-                                            Text(
-                                                text = "Все",
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = RezkaUiPalette.Accent
-                                            )
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = borderColor)
+                Spacer(modifier = Modifier.height(14.dp))
+
+                when {
+                    isLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = accent)
+                        }
+                    }
+
+                    errorMessage != null -> {
+                        ErrorState(
+                            message = errorMessage,
+                            onRetry = onRetry,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp)
+                        )
+                    }
+
+                    catalog != null && catalog.groups.isNotEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                        ) {
+                            catalog.groups.forEach { group ->
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = group.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = textPrimary
+                                        )
+                                        if (group.url.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .bounceClick(
+                                                        scaleDown = 0.92f,
+                                                        onClick = {
+                                                            onSelectCategory(group.title, group.url)
+                                                            onDismiss()
+                                                        }
+                                                    )
+                                                    .semantics { role = Role.Button }
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "Все",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = accent
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                if (group.genres.isNotEmpty()) {
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        group.genres.forEach { genre ->
-                                            val isSelected = genre.url == selectedCategoryPath
-                                            FilterChip(
-                                                selected = isSelected,
-                                                onClick = {
-                                                    onSelectCategory(genre.name, genre.url)
-                                                    onDismiss()
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = genre.name,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                                                    )
-                                                },
-                                                shape = RoundedCornerShape(10.dp),
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    containerColor = RezkaUiPalette.Surface,
-                                                    labelColor = RezkaUiPalette.TextPrimary,
-                                                    selectedContainerColor = RezkaUiPalette.Accent,
-                                                    selectedLabelColor = RezkaUiPalette.OnAccent
-                                                ),
-                                                border = BorderStroke(
-                                                    width = 1.dp,
-                                                    color = if (isSelected) RezkaUiPalette.Accent else RezkaUiPalette.Border
+                                    if (group.genres.isNotEmpty()) {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            group.genres.forEach { genre ->
+                                                val isSelected = genre.url == selectedCategoryPath
+                                                CategoryBounceChip(
+                                                    label = genre.name,
+                                                    selected = isSelected,
+                                                    onClick = {
+                                                        onSelectCategory(genre.name, genre.url)
+                                                        onDismiss()
+                                                    }
                                                 )
-                                            )
+                                            }
                                         }
                                     }
                                 }
                             }
+
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
-
-                        Spacer(modifier = Modifier.height(8.dp))
                     }
-                }
 
-                else -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(160.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Список жанров пуст",
-                            color = RezkaUiPalette.TextSecondary
-                        )
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Список жанров пуст",
+                                color = textSecondary
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CategoryBounceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val chipShape = RoundedCornerShape(12.dp)
+    val accent = RezkaUiPalette.Accent
+    val onAccent = RezkaUiPalette.OnAccent
+    val elevated = RezkaUiPalette.Elevated
+    val border = RezkaUiPalette.Border
+    val textPrimary = RezkaUiPalette.TextPrimary
+
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) accent else elevated,
+        animationSpec = tween(durationMillis = 180),
+        label = "category_chip_bg"
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) onAccent else textPrimary,
+        animationSpec = tween(durationMillis = 180),
+        label = "category_chip_fg"
+    )
+    val strokeColor by animateColorAsState(
+        targetValue = if (selected) accent else border,
+        animationSpec = tween(durationMillis = 180),
+        label = "category_chip_border"
+    )
+
+    Box(
+        modifier = Modifier
+            .clip(chipShape)
+            .background(containerColor)
+            .border(width = 1.dp, color = strokeColor, shape = chipShape)
+            .bounceClick(scaleDown = 0.94f, onClick = onClick)
+            .semantics {
+                role = Role.Checkbox
+                this.selected = selected
+            }
+            .padding(horizontal = 13.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = labelColor
+        )
     }
 }

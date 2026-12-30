@@ -1,6 +1,9 @@
 package com.rezkamodern.ui.theme
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -13,11 +16,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.rezkamodern.domain.model.AccentColorPreset
 import com.rezkamodern.domain.model.ThemeMode
+
+private val ThemeMorphSpec = tween<Color>(durationMillis = 360, easing = FastOutSlowInEasing)
 
 val RezkaShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
@@ -26,6 +32,21 @@ val RezkaShapes = Shapes(
     large = RoundedCornerShape(16.dp),
     extraLarge = RoundedCornerShape(24.dp)
 )
+
+@Composable
+private fun resolveThemeColor(
+    target: Color,
+    animate: Boolean,
+    label: String
+): Color = if (animate) {
+    animateColorAsState(
+        targetValue = target,
+        animationSpec = ThemeMorphSpec,
+        label = label
+    ).value
+} else {
+    target
+}
 
 @Composable
 fun RezkaFlowTheme(
@@ -79,7 +100,7 @@ fun RezkaFlowTheme(
         if (accentColor.luminance() > 0.45f) Color(0xFF0B1220) else Color.White
     }
 
-    val palette = remember(isLight, isAmoled, accentColor, accentDark, onAccent) {
+    val targetPalette = remember(isLight, isAmoled, accentColor, accentDark, onAccent) {
         val base = when {
             isLight -> LightRezkaPalette
             isAmoled -> AmoledRezkaPalette
@@ -92,7 +113,33 @@ fun RezkaFlowTheme(
         )
     }
 
-    val colorScheme = remember(palette, isAmoled) {
+    val shouldAnimate = !forceDark
+    val palette = RezkaPalette(
+        isLight = targetPalette.isLight,
+        background = resolveThemeColor(targetPalette.background, shouldAnimate, "theme_bg"),
+        surface = resolveThemeColor(targetPalette.surface, shouldAnimate, "theme_surface"),
+        surfaceElevated = resolveThemeColor(targetPalette.surfaceElevated, shouldAnimate, "theme_elevated"),
+        border = resolveThemeColor(targetPalette.border, shouldAnimate, "theme_border"),
+        accent = resolveThemeColor(targetPalette.accent, shouldAnimate, "theme_accent"),
+        accentDark = resolveThemeColor(targetPalette.accentDark, shouldAnimate, "theme_accent_dark"),
+        onAccent = resolveThemeColor(targetPalette.onAccent, shouldAnimate, "theme_on_accent"),
+        textPrimary = resolveThemeColor(targetPalette.textPrimary, shouldAnimate, "theme_text_primary"),
+        textSecondary = resolveThemeColor(targetPalette.textSecondary, shouldAnimate, "theme_text_secondary"),
+        gold = resolveThemeColor(targetPalette.gold, shouldAnimate, "theme_gold"),
+        success = resolveThemeColor(targetPalette.success, shouldAnimate, "theme_success"),
+        warning = resolveThemeColor(targetPalette.warning, shouldAnimate, "theme_warning"),
+        error = resolveThemeColor(targetPalette.error, shouldAnimate, "theme_error"),
+        overlayDark = targetPalette.overlayDark,
+        pillBackground = targetPalette.pillBackground,
+        dockBackground = resolveThemeColor(targetPalette.dockBackground, shouldAnimate, "theme_dock_bg"),
+        shimmerBase = resolveThemeColor(targetPalette.shimmerBase, shouldAnimate, "theme_shimmer_base"),
+        shimmerHighlight = resolveThemeColor(targetPalette.shimmerHighlight, shouldAnimate, "theme_shimmer_hi")
+    )
+
+    val colorScheme = remember(palette) {
+        val surfaceLow = lerp(palette.background, palette.surface, 0.5f)
+        val surfaceHigh = lerp(palette.surface, palette.surfaceElevated, 0.5f)
+        val outlineVariant = lerp(palette.surface, palette.border, 0.65f)
         if (palette.isLight) {
             lightColorScheme(
                 primary = palette.accent,
@@ -111,20 +158,17 @@ fun RezkaFlowTheme(
                 onSurface = palette.textPrimary,
                 surfaceVariant = palette.surfaceElevated,
                 onSurfaceVariant = palette.textSecondary,
-                surfaceContainerLowest = Color(0xFFFFFFFF),
-                surfaceContainerLow = Color(0xFFF8FAFC),
+                surfaceContainerLowest = palette.surface,
+                surfaceContainerLow = surfaceLow,
                 surfaceContainer = palette.surface,
-                surfaceContainerHigh = Color(0xFFF1F5F9),
+                surfaceContainerHigh = surfaceHigh,
                 surfaceContainerHighest = palette.surfaceElevated,
                 outline = palette.border,
-                outlineVariant = Color(0xFFE5EAF2),
+                outlineVariant = outlineVariant,
                 error = palette.error,
                 onError = Color.White
             )
         } else {
-            val surfaceLow = if (isAmoled) Color(0xFF06070A) else Color(0xFF11151D)
-            val surfaceHigh = if (isAmoled) Color(0xFF10131A) else Color(0xFF1B212C)
-            val outlineVariant = if (isAmoled) Color(0xFF181C26) else Color(0xFF232B38)
             darkColorScheme(
                 primary = palette.accent,
                 onPrimary = palette.onAccent,

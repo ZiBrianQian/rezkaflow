@@ -13,8 +13,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -36,6 +41,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,11 +53,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
@@ -72,8 +82,6 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -92,6 +100,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -107,6 +116,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -121,6 +131,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -138,16 +149,25 @@ import com.rezkamodern.domain.model.DownloadStatus
 import com.rezkamodern.domain.model.DownloadTaskInfo
 import com.rezkamodern.domain.model.EpisodeItem
 import com.rezkamodern.domain.model.FilmDetails
+import com.rezkamodern.domain.model.FilmItem
 import com.rezkamodern.domain.model.PersonItem
 import com.rezkamodern.domain.model.ScheduleGroup
 import com.rezkamodern.domain.model.SeasonItem
 import com.rezkamodern.domain.model.VoiceItem
 import com.rezkamodern.domain.model.WatchProgressInfo
 import com.rezkamodern.player.PlayerActivity
+import com.rezkamodern.ui.components.AmbientAuroraBackground
+import com.rezkamodern.ui.components.BookmarkSparkleOverlay
 import com.rezkamodern.ui.components.ErrorState
 import com.rezkamodern.ui.components.FilmCard
 import com.rezkamodern.ui.components.RatingBadge
 import com.rezkamodern.ui.components.ShimmerBox
+import com.rezkamodern.ui.components.ShimmerSheenOverlay
+import com.rezkamodern.ui.components.bounceClick
+import com.rezkamodern.ui.components.rezkaSharedPoster
+import com.rezkamodern.ui.navigation.AdaptiveSpec
+import com.rezkamodern.ui.navigation.LocalAdaptiveSpec
+import com.rezkamodern.ui.navigation.LocalNavigateToFilm
 import com.rezkamodern.ui.navigation.RezkaUiPalette
 import com.rezkamodern.ui.navigation.formatDownloadStatusSummary
 import com.rezkamodern.ui.navigation.formatDurationMs
@@ -166,7 +186,8 @@ fun FilmDetailScreen(
     onFilmClick: (String) -> Unit,
     onOpenDownloads: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenBrowse: (String, String) -> Unit = { _, _ -> }
+    onOpenBrowse: (String, String) -> Unit = { _, _ -> },
+    sharedPosterKey: String = ""
 ) {
     val viewModel: FilmDetailViewModel = viewModel(
         key = "detail_$filmUrl",
@@ -181,9 +202,28 @@ fun FilmDetailScreen(
     )
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val previewFilm = remember(filmUrl) { container.previewCache.get(filmUrl) }
+    val adaptive = LocalAdaptiveSpec.current
+    val navigateToFilm = LocalNavigateToFilm.current
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val activePosterUrl = when {
+        state.details != null -> state.details!!.posterUrl
+            .ifBlank { state.details!!.fullPosterUrl }
+            .ifBlank { previewFilm?.posterUrl.orEmpty() }
+        previewFilm != null -> previewFilm.posterUrl
+        else -> ""
+    }
+    val activeBackdropUrl = when {
+        state.details != null -> state.details!!.fullPosterUrl
+            .ifBlank { state.details!!.posterUrl }
+            .ifBlank { previewFilm?.posterUrl.orEmpty() }
+        previewFilm != null -> previewFilm.posterUrl
+        else -> ""
+    }
+    val posterGlow = rememberPosterAccentGlow(activePosterUrl)
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -212,6 +252,7 @@ fun FilmDetailScreen(
             listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 280
         }
     }
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -277,6 +318,28 @@ fun FilmDetailScreen(
                 .padding(padding)
         ) {
             when {
+                state.isLoading && previewFilm != null -> {
+                    if (adaptive.isExpanded) {
+                        FoldPreviewMasterDetail(
+                            previewFilm = previewFilm,
+                            adaptive = adaptive,
+                            glowColor = posterGlow.color,
+                            sharedPosterKey = sharedPosterKey,
+                            statusBarTop = statusBarTop,
+                            onPosterBitmap = posterGlow.onBitmap,
+                            onBack = onBack
+                        )
+                    } else {
+                        PhonePreviewDetail(
+                            previewFilm = previewFilm,
+                            glowColor = posterGlow.color,
+                            sharedPosterKey = sharedPosterKey,
+                            onPosterBitmap = posterGlow.onBitmap,
+                            onBack = onBack
+                        )
+                    }
+                }
+
                 state.isLoading -> {
                     DetailLoadingSkeleton(onBack = onBack)
                 }
@@ -313,7 +376,9 @@ fun FilmDetailScreen(
                                     "Подобрать зеркало"
                                 },
                                 onSecondaryAction = { viewModel.autoSwitchMirror() },
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .widthIn(max = 520.dp)
+                                    .fillMaxWidth()
                             )
                             TextButton(onClick = onOpenSettings) {
                                 Text(
@@ -348,148 +413,80 @@ fun FilmDetailScreen(
                             showBookmarksDialog = true
                         }
                     }
+                    val onShareAction: () -> Unit = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, details.title)
+                            putExtra(Intent.EXTRA_TEXT, "${details.title}\n${details.url}")
+                        }
+                        try {
+                            context.startActivity(Intent.createChooser(shareIntent, "Поделиться"))
+                        } catch (_: ActivityNotFoundException) {
+                        }
+                    }
+                    val onDownloadAction: () -> Unit = {
+                        viewModel.openStreamPicker(StreamPickerMode.DOWNLOAD)
+                    }
 
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 36.dp)
-                    ) {
-                        // Hero Backdrop + Title + First-fold CTAs
-                        item(key = "hero") {
-                            HeroSection(
+                    if (adaptive.isExpanded) {
+                        // True Two-Pane Cinema Master-Detail on Unfolded Fold / Tablet
+                        DetailFullBleedBackdrop(
+                            backdropUrl = activeBackdropUrl,
+                            glowColor = posterGlow.color
+                        )
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            FoldDetailLeftPane(
                                 details = details,
+                                posterUrl = activePosterUrl,
                                 state = state,
-                                heroScrollOffsetProvider = {
-                                    if (listState.firstVisibleItemIndex == 0) {
-                                        listState.firstVisibleItemScrollOffset
-                                    } else {
-                                        0
-                                    }
-                                },
+                                adaptive = adaptive,
+                                glowColor = posterGlow.color,
+                                sharedPosterKey = sharedPosterKey,
                                 offlineCompletedCount = offlineCompletedCount,
                                 activeFilmDownloads = nonCompletedDownloads,
                                 isBookmarkedAny = isBookmarkedAny,
                                 bookmarkPopTrigger = bookmarkPopTrigger,
+                                onPosterBitmap = posterGlow.onBitmap,
                                 onBack = onBack,
                                 onOpenDownloads = onOpenDownloads,
                                 onPosterClick = { showPosterLightbox = true },
                                 onWatchClick = viewModel::resumePrimary,
-                                onDownloadClick = { viewModel.openStreamPicker(StreamPickerMode.DOWNLOAD) },
+                                onDownloadClick = onDownloadAction,
                                 onBookmarkClick = onBookmarkAction,
                                 onTrailerClick = viewModel::loadTrailer,
-                                onShareClick = {
-                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, details.title)
-                                        putExtra(Intent.EXTRA_TEXT, "${details.title}\n${details.url}")
-                                    }
-                                    try {
-                                        context.startActivity(Intent.createChooser(shareIntent, "Поделиться"))
-                                    } catch (_: ActivityNotFoundException) {
-                                    }
-                                }
+                                onShareClick = onShareAction
                             )
-                        }
 
-                        if (nonCompletedDownloads.isNotEmpty()) {
-                            item(key = "film_downloads_inline") {
-                                FilmDownloadsInlineCard(
-                                    tasks = nonCompletedDownloads,
-                                    onPause = viewModel::pauseDownload,
-                                    onResume = viewModel::resumeDownload,
-                                    onRetry = viewModel::retryDownload,
-                                    onCancel = viewModel::cancelDownload,
-                                    onOpenDownloads = onOpenDownloads,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentPadding = PaddingValues(
+                                    top = statusBarTop + 16.dp,
+                                    bottom = 36.dp,
+                                    start = 8.dp,
+                                    end = 20.dp
                                 )
-                            }
-                        }
-
-                        // Genres chips
-                        if (details.genres.isNotEmpty()) {
-                            item(key = "genres") {
-                                val genreLinkMap = remember(details.genreLinks) {
-                                    details.genreLinks.associateBy { it.name.trim().lowercase() }
-                                }
-                                FlowRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    details.genres.forEach { genre ->
-                                        val link = genreLinkMap[genre.trim().lowercase()]
-                                        val clickable = link != null && link.url.isNotBlank()
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(RezkaUiPalette.Surface)
-                                                .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(8.dp))
-                                                .then(
-                                                    if (clickable) {
-                                                        Modifier.clickable {
-                                                            onOpenBrowse(link!!.name, link.url)
-                                                        }
-                                                    } else {
-                                                        Modifier
-                                                    }
-                                                )
-                                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        ) {
-                                            Text(
-                                                text = genre,
-                                                color = if (clickable) {
-                                                    RezkaUiPalette.TextPrimary.copy(alpha = 0.88f)
-                                                } else {
-                                                    RezkaUiPalette.TextSecondary
-                                                },
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Expandable description
-                        if (details.description.isNotBlank()) {
-                            item(key = "description") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .animateContentSize()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        text = details.description,
-                                        color = RezkaUiPalette.TextPrimary.copy(alpha = 0.9f),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        lineHeight = 21.sp,
-                                        maxLines = if (expandDescription) Int.MAX_VALUE else 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (expandDescription) "Свернуть" else "Развернуть",
-                                        color = RezkaUiPalette.Accent,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier
-                                            .padding(top = 6.dp)
-                                            .clickable { expandDescription = !expandDescription }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Inline Voice + Season + Episode strip directly on page
-                        if (details.voices.isNotEmpty() || (details.isSeries && (state.seasons.isNotEmpty() || state.isSeasonsLoading))) {
-                            item(key = "inline_media_selector") {
-                                InlineVoiceEpisodeStrip(
+                            ) {
+                                detailBodyItems(
                                     details = details,
                                     state = state,
+                                    nonCompletedDownloads = nonCompletedDownloads,
+                                    expandDescription = expandDescription,
+                                    expandSchedule = expandSchedule,
+                                    expandCollection = expandCollection,
+                                    horizontalPadding = 0.dp,
+                                    relatedCardWidth = 128.dp,
+                                    onToggleDescription = { expandDescription = !expandDescription },
+                                    onToggleSchedule = { expandSchedule = !expandSchedule },
+                                    onToggleCollection = { expandCollection = !expandCollection },
+                                    onOpenDownloads = onOpenDownloads,
+                                    onPauseDownload = viewModel::pauseDownload,
+                                    onResumeDownload = viewModel::resumeDownload,
+                                    onRetryDownload = viewModel::retryDownload,
+                                    onCancelDownload = viewModel::cancelDownload,
+                                    onOpenBrowse = onOpenBrowse,
                                     onSelectVoice = { voice ->
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         viewModel.selectVoice(voice)
@@ -503,206 +500,115 @@ fun FilmDetailScreen(
                                         viewModel.playInlineEpisode(seasonId, episodeId)
                                     },
                                     onRetryStreams = viewModel::retryStreams,
-                                    onOpenDownloadPicker = {
-                                        viewModel.openStreamPicker(StreamPickerMode.DOWNLOAD)
-                                    }
+                                    onOpenDownloadPicker = onDownloadAction,
+                                    onFilmClick = onFilmClick,
+                                    onRelatedFilmClick = { film, key ->
+                                        navigateToFilm(film, film.url, key)
+                                    },
+                                    onLoadMoreComments = viewModel::loadMoreComments
                                 )
                             }
                         }
+                    } else {
+                        // Upgraded Phone Vertical Cinema Layout
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 36.dp)
+                        ) {
+                            item(key = "hero") {
+                                HeroSection(
+                                    details = details,
+                                    posterUrl = activePosterUrl,
+                                    backdropUrl = activeBackdropUrl,
+                                    state = state,
+                                    glowColor = posterGlow.color,
+                                    sharedPosterKey = sharedPosterKey,
+                                    heroScrollOffsetProvider = {
+                                        if (listState.firstVisibleItemIndex == 0) {
+                                            listState.firstVisibleItemScrollOffset
+                                        } else {
+                                            0
+                                        }
+                                    },
+                                    offlineCompletedCount = offlineCompletedCount,
+                                    activeFilmDownloads = nonCompletedDownloads,
+                                    isBookmarkedAny = isBookmarkedAny,
+                                    bookmarkPopTrigger = bookmarkPopTrigger,
+                                    onPosterBitmap = posterGlow.onBitmap,
+                                    onBack = onBack,
+                                    onOpenDownloads = onOpenDownloads,
+                                    onPosterClick = { showPosterLightbox = true },
+                                    onWatchClick = viewModel::resumePrimary,
+                                    onDownloadClick = onDownloadAction,
+                                    onBookmarkClick = onBookmarkAction,
+                                    onTrailerClick = viewModel::loadTrailer,
+                                    onShareClick = onShareAction
+                                )
+                            }
 
-                        // Cast & Directors
-                        val castList = (details.directors + details.actors).distinctBy { "${it.id}_${it.name}" }
-                        if (castList.isNotEmpty()) {
-                            item(key = "cast_header") {
-                                SectionHeader("В ролях и создатели")
-                            }
-                            item(key = "cast_row") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    items(
-                                        items = castList,
-                                        key = { "${it.id}_${it.name}_${it.role}" }
-                                    ) { person ->
-                                        CastCard(
-                                            person = person,
-                                            onClick = if (person.url.isNotBlank()) {
-                                                { onOpenBrowse(person.name, person.url) }
-                                            } else {
-                                                null
-                                            }
-                                        )
-                                    }
-                                }
-                            }
+                            detailBodyItems(
+                                details = details,
+                                state = state,
+                                nonCompletedDownloads = nonCompletedDownloads,
+                                expandDescription = expandDescription,
+                                expandSchedule = expandSchedule,
+                                expandCollection = expandCollection,
+                                horizontalPadding = 16.dp,
+                                relatedCardWidth = 122.dp,
+                                onToggleDescription = { expandDescription = !expandDescription },
+                                onToggleSchedule = { expandSchedule = !expandSchedule },
+                                onToggleCollection = { expandCollection = !expandCollection },
+                                onOpenDownloads = onOpenDownloads,
+                                onPauseDownload = viewModel::pauseDownload,
+                                onResumeDownload = viewModel::resumeDownload,
+                                onRetryDownload = viewModel::retryDownload,
+                                onCancelDownload = viewModel::cancelDownload,
+                                onOpenBrowse = onOpenBrowse,
+                                onSelectVoice = { voice ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.selectVoice(voice)
+                                },
+                                onSelectSeason = { seasonId ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.selectSeason(seasonId)
+                                },
+                                onPlayEpisode = { seasonId, episodeId ->
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.playInlineEpisode(seasonId, episodeId)
+                                },
+                                onRetryStreams = viewModel::retryStreams,
+                                onOpenDownloadPicker = onDownloadAction,
+                                onFilmClick = onFilmClick,
+                                onRelatedFilmClick = { film, key ->
+                                    navigateToFilm(film, film.url, key)
+                                },
+                                onLoadMoreComments = viewModel::loadMoreComments
+                            )
                         }
 
-                        // Collapsible Schedule
-                        if (details.schedule.isNotEmpty()) {
-                            item(key = "schedule_section") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .animateContentSize()
-                                ) {
-                                    CollapsibleSectionHeader(
-                                        title = "Расписание серий",
-                                        expanded = expandSchedule,
-                                        onClick = { expandSchedule = !expandSchedule }
-                                    )
-                                    if (expandSchedule) {
-                                        ScheduleSectionContent(groups = details.schedule)
-                                    }
-                                }
-                            }
-                        }
-
-                        // Collapsible Collection
-                        if (details.collection.isNotEmpty()) {
-                            item(key = "collection_section") {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .animateContentSize()
-                                ) {
-                                    CollapsibleSectionHeader(
-                                        title = "Из этой серии (${details.collection.size})",
-                                        expanded = expandCollection,
-                                        onClick = { expandCollection = !expandCollection }
-                                    )
-                                    if (expandCollection) {
-                                        CollectionSectionContent(
-                                            items = details.collection,
-                                            onItemClick = onFilmClick
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Related films
-                        if (details.related.isNotEmpty()) {
-                            item(key = "related_header") {
-                                SectionHeader("Похожие")
-                            }
-                            item(key = "related_row") {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    items(details.related, key = { it.url }) { film ->
-                                        FilmCard(
-                                            film = film,
-                                            onClick = { onFilmClick(film.url) },
-                                            modifier = Modifier.width(122.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Comments
-                        item(key = "comments_header") {
-                            SectionHeader("Комментарии")
-                        }
-                        if (!state.commentsLoadedOnce && !state.isCommentsLoading) {
-                            item(key = "comments_load_btn") {
-                                OutlinedButton(
-                                    onClick = viewModel::loadMoreComments,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp),
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(1.dp, RezkaUiPalette.Border)
-                                ) {
-                                    Text(
-                                        text = "Загрузить комментарии",
-                                        color = RezkaUiPalette.TextPrimary
-                                    )
-                                }
-                            }
-                        } else {
-                            items(
-                                items = state.comments,
-                                key = { "cmt_${it.id}" }
-                            ) { comment ->
-                                CommentCard(comment = comment)
-                            }
-                            if (state.isCommentsLoading) {
-                                item(key = "comments_loading") {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(16.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = RezkaUiPalette.Accent,
-                                            modifier = Modifier.size(24.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                    }
-                                }
-                            } else if (state.commentsError != null) {
-                                item(key = "comments_error") {
-                                    TextButton(
-                                        onClick = viewModel::loadMoreComments,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    ) {
-                                        Text(
-                                            text = "${state.commentsError}. Повторить",
-                                            color = RezkaUiPalette.Error
-                                        )
-                                    }
-                                }
-                            } else if (state.comments.isEmpty() && state.commentsLoadedOnce) {
-                                item(key = "comments_empty") {
-                                    Text(
-                                        text = "Комментариев пока нет",
-                                        color = RezkaUiPalette.TextSecondary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                                    )
-                                }
-                            } else if (state.hasMoreComments) {
-                                item(key = "comments_more") {
-                                    TextButton(
-                                        onClick = viewModel::loadMoreComments,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    ) {
-                                        Text(
-                                            text = "Показать ещё комментарии",
-                                            color = RezkaUiPalette.Accent,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                            }
+                        // Scroll-driven collapsing sticky top bar (Phone only)
+                        AnimatedVisibility(
+                            visible = showStickyTopBar,
+                            enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
+                            exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 3 },
+                            modifier = Modifier.align(Alignment.TopCenter)
+                        ) {
+                            CollapsingDetailTopBar(
+                                title = details.title,
+                                isBookmarked = isBookmarkedAny,
+                                isPendingRelease = details.isPendingRelease,
+                                onBack = onBack,
+                                onBookmarkClick = onBookmarkAction,
+                                onWatchClick = viewModel::resumePrimary
+                            )
                         }
                     }
 
-                    // Scroll-driven collapsing sticky top bar
-                    AnimatedVisibility(
-                        visible = showStickyTopBar,
-                        enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { -it / 3 },
-                        exit = fadeOut(tween(150)) + slideOutVertically(tween(160)) { -it / 3 },
-                        modifier = Modifier.align(Alignment.TopCenter)
-                    ) {
-                        CollapsingDetailTopBar(
-                            title = details.title,
-                            isBookmarked = isBookmarkedAny,
-                            isPendingRelease = details.isPendingRelease,
-                            onBack = onBack,
-                            onBookmarkClick = onBookmarkAction,
-                            onWatchClick = viewModel::resumePrimary
-                        )
-                    }
-
-                    // Fullscreen zoomable poster lightbox
+                    // Fullscreen zoomable poster lightbox (must NOT use rezkaSharedPoster)
                     if (showPosterLightbox) {
                         PosterLightboxDialog(
-                            imageUrl = details.fullPosterUrl.ifBlank { details.posterUrl },
+                            imageUrl = activeBackdropUrl,
                             title = details.title,
                             onDismiss = { showPosterLightbox = false }
                         )
@@ -876,6 +782,379 @@ fun FilmDetailScreen(
                             }
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Stable
+private class PosterAccentGlowState(
+    val color: Color,
+    val onBitmap: (String, Bitmap) -> Unit
+)
+
+@Composable
+private fun rememberPosterAccentGlow(posterUrl: String): PosterAccentGlowState {
+    val fallbackAccent = RezkaUiPalette.Accent
+    var extractedColor by remember { mutableStateOf<Color?>(null) }
+    var extractedForUrl by remember { mutableStateOf<String?>(null) }
+    var pendingRequest by remember { mutableStateOf<Pair<String, Bitmap>?>(null) }
+
+    LaunchedEffect(pendingRequest, fallbackAccent) {
+        val (reqUrl, bitmap) = pendingRequest ?: return@LaunchedEffect
+        if (reqUrl.isBlank() || extractedForUrl == reqUrl) {
+            pendingRequest = null
+            return@LaunchedEffect
+        }
+        val accent = withContext(Dispatchers.Default) {
+            PosterColorExtractor.extractAccentColor(bitmap, fallbackAccent)
+        }
+        extractedColor = accent
+        extractedForUrl = reqUrl
+        pendingRequest = null
+    }
+
+    val targetColor = if (posterUrl.isBlank()) fallbackAccent else (extractedColor ?: fallbackAccent)
+    val animatedGlowColor by animateColorAsState(
+        targetValue = targetColor,
+        animationSpec = tween(durationMillis = 650),
+        label = "poster_accent_glow"
+    )
+
+    val onBitmap = remember {
+        { url: String, bitmap: Bitmap ->
+            if (url.isNotBlank() && extractedForUrl != url) {
+                pendingRequest = url to bitmap
+            }
+        }
+    }
+    return remember(animatedGlowColor, onBitmap) {
+        PosterAccentGlowState(
+            color = animatedGlowColor,
+            onBitmap = onBitmap
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+private fun LazyListScope.detailBodyItems(
+    details: FilmDetails,
+    state: FilmDetailUiState,
+    nonCompletedDownloads: List<DownloadTaskInfo>,
+    expandDescription: Boolean,
+    expandSchedule: Boolean,
+    expandCollection: Boolean,
+    horizontalPadding: Dp,
+    relatedCardWidth: Dp,
+    onToggleDescription: () -> Unit,
+    onToggleSchedule: () -> Unit,
+    onToggleCollection: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPauseDownload: (String) -> Unit,
+    onResumeDownload: (String) -> Unit,
+    onRetryDownload: (String) -> Unit,
+    onCancelDownload: (String) -> Unit,
+    onOpenBrowse: (String, String) -> Unit,
+    onSelectVoice: (VoiceItem) -> Unit,
+    onSelectSeason: (String) -> Unit,
+    onPlayEpisode: (String, String) -> Unit,
+    onRetryStreams: () -> Unit,
+    onOpenDownloadPicker: () -> Unit,
+    onFilmClick: (String) -> Unit,
+    onRelatedFilmClick: (FilmItem, String) -> Unit,
+    onLoadMoreComments: () -> Unit
+) {
+    if (nonCompletedDownloads.isNotEmpty()) {
+        item(key = "film_downloads_inline") {
+            FilmDownloadsInlineCard(
+                tasks = nonCompletedDownloads,
+                onPause = onPauseDownload,
+                onResume = onResumeDownload,
+                onRetry = onRetryDownload,
+                onCancel = onCancelDownload,
+                onOpenDownloads = onOpenDownloads,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 8.dp)
+            )
+        }
+    }
+
+    // Genres chips
+    if (details.genres.isNotEmpty()) {
+        item(key = "genres") {
+            val genreLinkMap = remember(details.genreLinks) {
+                details.genreLinks.associateBy { it.name.trim().lowercase() }
+            }
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                details.genres.forEach { genre ->
+                    val link = genreLinkMap[genre.trim().lowercase()]
+                    val isClickable = link != null && link.url.isNotBlank()
+                    Box(
+                        modifier = Modifier
+                            .then(
+                                if (isClickable) {
+                                    Modifier.bounceClick(scaleDown = 0.94f) {
+                                        onOpenBrowse(link!!.name, link.url)
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(RezkaUiPalette.Surface)
+                            .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = genre,
+                            color = if (isClickable) {
+                                RezkaUiPalette.TextPrimary.copy(alpha = 0.88f)
+                            } else {
+                                RezkaUiPalette.TextSecondary
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Expandable description
+    if (details.description.isNotBlank()) {
+        item(key = "description") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
+                    .padding(horizontal = horizontalPadding, vertical = 10.dp)
+            ) {
+                Text(
+                    text = details.description,
+                    color = RezkaUiPalette.TextPrimary.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 21.sp,
+                    maxLines = if (expandDescription) Int.MAX_VALUE else 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (expandDescription) "Свернуть" else "Развернуть",
+                    color = RezkaUiPalette.Accent,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .clickable(onClick = onToggleDescription)
+                )
+            }
+        }
+    }
+
+    // Inline Voice + Season + Episode strip directly on page
+    if (details.voices.isNotEmpty() || (details.isSeries && (state.seasons.isNotEmpty() || state.isSeasonsLoading))) {
+        item(key = "inline_media_selector") {
+            InlineVoiceEpisodeStrip(
+                details = details,
+                state = state,
+                horizontalPadding = horizontalPadding,
+                onSelectVoice = onSelectVoice,
+                onSelectSeason = onSelectSeason,
+                onPlayEpisode = onPlayEpisode,
+                onRetryStreams = onRetryStreams,
+                onOpenDownloadPicker = onOpenDownloadPicker
+            )
+        }
+    }
+
+    // Cast & Directors
+    val castList = (details.directors + details.actors).distinctBy { "${it.id}_${it.name}" }
+    if (castList.isNotEmpty()) {
+        item(key = "cast_header") {
+            SectionHeader("В ролях и создатели", horizontalPadding = horizontalPadding)
+        }
+        item(key = "cast_row") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(
+                    items = castList,
+                    key = { "${it.id}_${it.name}_${it.role}" }
+                ) { person ->
+                    CastCard(
+                        person = person,
+                        modifier = Modifier.animateItem(),
+                        onClick = if (person.url.isNotBlank()) {
+                            { onOpenBrowse(person.name, person.url) }
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Collapsible Schedule
+    if (details.schedule.isNotEmpty()) {
+        item(key = "schedule_section") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
+            ) {
+                CollapsibleSectionHeader(
+                    title = "Расписание серий",
+                    expanded = expandSchedule,
+                    horizontalPadding = horizontalPadding,
+                    onClick = onToggleSchedule
+                )
+                if (expandSchedule) {
+                    ScheduleSectionContent(
+                        groups = details.schedule,
+                        horizontalPadding = horizontalPadding
+                    )
+                }
+            }
+        }
+    }
+
+    // Collapsible Collection
+    if (details.collection.isNotEmpty()) {
+        item(key = "collection_section") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
+            ) {
+                CollapsibleSectionHeader(
+                    title = "Из этой серии (${details.collection.size})",
+                    expanded = expandCollection,
+                    horizontalPadding = horizontalPadding,
+                    onClick = onToggleCollection
+                )
+                if (expandCollection) {
+                    CollectionSectionContent(
+                        items = details.collection,
+                        horizontalPadding = horizontalPadding,
+                        onItemClick = onFilmClick
+                    )
+                }
+            }
+        }
+    }
+
+    // Related films (Shared Element navigation)
+    if (details.related.isNotEmpty()) {
+        item(key = "related_header") {
+            SectionHeader("Похожие", horizontalPadding = horizontalPadding)
+        }
+        item(key = "related_row") {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = horizontalPadding),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(details.related, key = { it.url }) { film ->
+                    val relKey = "rel_${details.id}_${film.url}"
+                    FilmCard(
+                        film = film,
+                        onClick = { onRelatedFilmClick(film, relKey) },
+                        sharedPosterKey = relKey,
+                        modifier = Modifier
+                            .width(relatedCardWidth)
+                            .animateItem()
+                    )
+                }
+            }
+        }
+    }
+
+    // Comments
+    item(key = "comments_header") {
+        SectionHeader("Комментарии", horizontalPadding = horizontalPadding)
+    }
+    if (!state.commentsLoadedOnce && !state.isCommentsLoading) {
+        item(key = "comments_load_btn") {
+            OutlinedButton(
+                onClick = onLoadMoreComments,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, RezkaUiPalette.Border)
+            ) {
+                Text(
+                    text = "Загрузить комментарии",
+                    color = RezkaUiPalette.TextPrimary
+                )
+            }
+        }
+    } else {
+        items(
+            items = state.comments,
+            key = { "cmt_${it.id}" }
+        ) { comment ->
+            CommentCard(
+                comment = comment,
+                horizontalPadding = horizontalPadding,
+                modifier = Modifier.animateItem()
+            )
+        }
+        if (state.isCommentsLoading) {
+            item(key = "comments_loading") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = RezkaUiPalette.Accent,
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+            }
+        } else if (state.commentsError != null) {
+            item(key = "comments_error") {
+                TextButton(
+                    onClick = onLoadMoreComments,
+                    modifier = Modifier.padding(horizontal = horizontalPadding)
+                ) {
+                    Text(
+                        text = "${state.commentsError}. Повторить",
+                        color = RezkaUiPalette.Error
+                    )
+                }
+            }
+        } else if (state.comments.isEmpty() && state.commentsLoadedOnce) {
+            item(key = "comments_empty") {
+                Text(
+                    text = "Комментариев пока нет",
+                    color = RezkaUiPalette.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp)
+                )
+            }
+        } else if (state.hasMoreComments) {
+            item(key = "comments_more") {
+                TextButton(
+                    onClick = onLoadMoreComments,
+                    modifier = Modifier.padding(horizontal = horizontalPadding)
+                ) {
+                    Text(
+                        text = "Показать ещё комментарии",
+                        color = RezkaUiPalette.Accent,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }
@@ -1101,10 +1380,17 @@ private fun CollapsingDetailTopBar(
     onBookmarkClick: () -> Unit,
     onWatchClick: () -> Unit
 ) {
+    val bgColor = RezkaUiPalette.Surface
+    val accent = RezkaUiPalette.Accent
+    val onAccent = RezkaUiPalette.OnAccent
+    val border = RezkaUiPalette.Border
+    val textPrimary = RezkaUiPalette.TextPrimary
+    val textSecondary = RezkaUiPalette.TextSecondary
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(RezkaUiPalette.Surface.copy(alpha = 0.96f))
+            .background(bgColor.copy(alpha = 0.96f))
     ) {
         Row(
             modifier = Modifier
@@ -1121,12 +1407,12 @@ private fun CollapsingDetailTopBar(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "Назад",
-                    tint = RezkaUiPalette.TextPrimary
+                    tint = textPrimary
                 )
             }
             Text(
                 text = title,
-                color = RezkaUiPalette.TextPrimary,
+                color = textPrimary,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -1140,16 +1426,18 @@ private fun CollapsingDetailTopBar(
                 Icon(
                     imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                     contentDescription = if (isBookmarked) "В избранном" else "Избранное",
-                    tint = if (isBookmarked) RezkaUiPalette.Accent else RezkaUiPalette.TextPrimary
+                    tint = if (isBookmarked) accent else textPrimary
                 )
             }
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        if (isPendingRelease) RezkaUiPalette.Border else RezkaUiPalette.Accent
+                    .bounceClick(
+                        enabled = !isPendingRelease,
+                        scaleDown = 0.94f,
+                        onClick = onWatchClick
                     )
-                    .clickable(enabled = !isPendingRelease, onClick = onWatchClick)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(if (isPendingRelease) border else accent)
                     .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1157,32 +1445,599 @@ private fun CollapsingDetailTopBar(
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = null,
-                    tint = if (isPendingRelease) RezkaUiPalette.TextSecondary else RezkaUiPalette.OnAccent,
+                    tint = if (isPendingRelease) textSecondary else onAccent,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = "Смотреть",
-                    color = if (isPendingRelease) RezkaUiPalette.TextSecondary else RezkaUiPalette.OnAccent,
+                    color = if (isPendingRelease) textSecondary else onAccent,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
             }
         }
-        HorizontalDivider(color = RezkaUiPalette.Border, thickness = 0.5.dp)
+        HorizontalDivider(color = border, thickness = 0.5.dp)
+    }
+}
+
+@Composable
+private fun DetailFullBleedBackdrop(
+    backdropUrl: String,
+    glowColor: Color
+) {
+    val bgColor = RezkaUiPalette.Background
+    val isLight = RezkaUiPalette.IsLight
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+    ) {
+        if (backdropUrl.isNotBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.08f
+                        scaleY = 1.08f
+                    }
+                    .blur(26.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (isLight) {
+                        Brush.verticalGradient(
+                            0f to bgColor.copy(alpha = 0.64f),
+                            0.45f to bgColor.copy(alpha = 0.84f),
+                            1f to bgColor.copy(alpha = 0.96f)
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to bgColor.copy(alpha = 0.54f),
+                            0.45f to bgColor.copy(alpha = 0.78f),
+                            1f to bgColor.copy(alpha = 0.94f)
+                        )
+                    }
+                )
+        )
+        AmbientAuroraBackground(
+            accentColor = glowColor,
+            intensity = if (isLight) 0.85f else 1.05f
+        )
+    }
+}
+
+@Composable
+private fun DetailHeroBackdrop(
+    backdropUrl: String,
+    glowColor: Color,
+    heroScrollOffsetProvider: () -> Int = { 0 }
+) {
+    val bgColor = RezkaUiPalette.Background
+    val isLight = RezkaUiPalette.IsLight
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(380.dp)
+            .clipToBounds()
+    ) {
+        if (backdropUrl.isNotBlank()) {
+            AsyncImage(
+                model = backdropUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(420.dp)
+                    .graphicsLayer {
+                        val maxShiftPx = 64.dp.toPx()
+                        scaleX = 1.08f
+                        scaleY = 1.28f
+                        translationY = (heroScrollOffsetProvider() * 0.32f).coerceIn(0f, maxShiftPx)
+                    }
+                    .blur(20.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    if (isLight) {
+                        Brush.verticalGradient(
+                            0f to bgColor.copy(alpha = 0.28f),
+                            0.40f to bgColor.copy(alpha = 0.72f),
+                            0.74f to bgColor.copy(alpha = 0.94f),
+                            1f to bgColor
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            0f to bgColor.copy(alpha = 0.42f),
+                            0.48f to bgColor.copy(alpha = 0.74f),
+                            0.84f to bgColor.copy(alpha = 0.94f),
+                            1f to bgColor
+                        )
+                    }
+                )
+        )
+        AmbientAuroraBackground(
+            accentColor = glowColor,
+            intensity = if (isLight) 0.9f else 1.1f
+        )
+        // Soft bottom fade mask so breathing aurora merges seamlessly into page background
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(110.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to bgColor
+                    )
+                )
+        )
+    }
+}
+
+@Composable
+private fun DetailTopPillRow(
+    onBack: () -> Unit,
+    activeFilmDownloads: List<DownloadTaskInfo> = emptyList(),
+    offlineCompletedCount: Int = 0,
+    onOpenDownloads: () -> Unit = {}
+) {
+    val accent = RezkaUiPalette.Accent
+    val success = RezkaUiPalette.Success
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .bounceClick(scaleDown = 0.9f, onClick = onBack)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.55f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "Назад",
+                tint = Color.White
+            )
+        }
+
+        val liveDownloading = activeFilmDownloads.firstOrNull {
+            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
+        }
+        when {
+            liveDownloading != null -> {
+                val pctText = if (liveDownloading.totalBytes > 0L) {
+                    val pct = ((liveDownloading.downloadedBytes * 100L) / liveDownloading.totalBytes)
+                        .toInt().coerceIn(0, 100)
+                    " $pct%"
+                } else ""
+                Row(
+                    modifier = Modifier
+                        .bounceClick(scaleDown = 0.94f, onClick = onOpenDownloads)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .border(1.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = accent,
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.8.dp
+                    )
+                    Text(
+                        text = "Загрузки (${activeFilmDownloads.size})$pctText",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            offlineCompletedCount > 0 -> {
+                Row(
+                    modifier = Modifier
+                        .bounceClick(scaleDown = 0.94f, onClick = onOpenDownloads)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.Black.copy(alpha = 0.58f))
+                        .border(1.dp, success.copy(alpha = 0.8f), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = success,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Офлайн ($offlineCompletedCount)",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailPosterImage(
+    posterUrl: String,
+    contentDescription: String,
+    width: Dp,
+    height: Dp,
+    cornerRadius: Dp,
+    sharedPosterKey: String,
+    onPosterBitmap: (String, Bitmap) -> Unit,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(cornerRadius)
+    val surface = RezkaUiPalette.Surface
+    val border = RezkaUiPalette.Border
+
+    AsyncImage(
+        model = posterUrl,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Crop,
+        onSuccess = { success ->
+            val bmp = (success.result.drawable as? BitmapDrawable)?.bitmap
+            if (bmp != null) {
+                onPosterBitmap(posterUrl, bmp)
+            }
+        },
+        modifier = modifier
+            .width(width)
+            .height(height)
+            .rezkaSharedPoster(sharedPosterKey, cornerRadius)
+            .clip(shape)
+            .background(surface)
+            .border(1.dp, border, shape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+    )
+}
+
+@Composable
+private fun FoldPosterWithHalo(
+    posterUrl: String,
+    contentDescription: String,
+    glowColor: Color,
+    sharedPosterKey: String,
+    onPosterBitmap: (String, Bitmap) -> Unit,
+    onClick: (() -> Unit)? = null
+) {
+    val isLight = RezkaUiPalette.IsLight
+    val transition = rememberInfiniteTransition(label = "fold_poster_halo")
+    val haloScale by transition.animateFloat(
+        initialValue = 0.90f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "fold_poster_halo_scale"
+    )
+    val haloAlpha by transition.animateFloat(
+        initialValue = if (isLight) 0.16f else 0.24f,
+        targetValue = if (isLight) 0.28f else 0.42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "fold_poster_halo_alpha"
+    )
+
+    Box(
+        modifier = Modifier
+            .padding(vertical = 8.dp)
+            .drawBehind {
+                val radius = size.maxDimension * 0.72f * haloScale
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            glowColor.copy(alpha = haloAlpha),
+                            glowColor.copy(alpha = haloAlpha * 0.35f),
+                            Color.Transparent
+                        ),
+                        center = center,
+                        radius = radius
+                    ),
+                    radius = radius,
+                    center = center
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        DetailPosterImage(
+            posterUrl = posterUrl,
+            contentDescription = contentDescription,
+            width = 196.dp,
+            height = 294.dp,
+            cornerRadius = 16.dp,
+            sharedPosterKey = sharedPosterKey,
+            onPosterBitmap = onPosterBitmap,
+            onClick = onClick,
+            modifier = Modifier.shadow(
+                elevation = 20.dp,
+                shape = RoundedCornerShape(16.dp),
+                ambientColor = glowColor.copy(alpha = 0.45f),
+                spotColor = glowColor.copy(alpha = 0.50f)
+            )
+        )
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HeroSection(
+private fun DetailRatingsRow(
+    imdb: String = "",
+    kp: String = "",
+    hr: String = "",
+    centered: Boolean = false
+) {
+    if (imdb.isBlank() && kp.isBlank() && hr.isBlank()) return
+    FlowRow(
+        horizontalArrangement = if (centered) {
+            Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+        } else {
+            Arrangement.spacedBy(6.dp)
+        },
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (imdb.isNotBlank()) {
+            RatingBadge(label = "IMDb", rating = imdb, onPoster = false)
+        }
+        if (kp.isNotBlank()) {
+            RatingBadge(label = "КП", rating = kp, onPoster = false)
+        }
+        if (hr.isNotBlank()) {
+            RatingBadge(label = "HR", rating = hr, onPoster = false)
+        }
+    }
+}
+
+@Composable
+private fun PrimaryWatchButton(
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val bgColor = if (enabled) RezkaUiPalette.Accent else RezkaUiPalette.Border
+    val fgColor = if (enabled) RezkaUiPalette.OnAccent else RezkaUiPalette.TextSecondary
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .bounceClick(
+                enabled = enabled,
+                scaleDown = 0.96f,
+                onClick = onClick
+            )
+            .clip(shape)
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        if (enabled) {
+            ShimmerSheenOverlay(modifier = Modifier.matchParentSize())
+        }
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = label,
+                color = fgColor,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun FoldActionGrid(
+    isBookmarkedAny: Boolean,
+    isLoadingTrailer: Boolean,
+    bookmarkScale: Float,
+    bookmarkPopTrigger: Int,
+    onDownloadClick: () -> Unit,
+    onBookmarkClick: () -> Unit,
+    onTrailerClick: () -> Unit,
+    onShareClick: () -> Unit
+) {
+    val accent = RezkaUiPalette.Accent
+    val textPrimary = RezkaUiPalette.TextPrimary
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FoldActionCard(
+                icon = Icons.Rounded.Download,
+                label = "Скачать",
+                tint = textPrimary,
+                onClick = onDownloadClick,
+                modifier = Modifier.weight(1f)
+            )
+            FoldActionCard(
+                icon = if (isBookmarkedAny) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                label = if (isBookmarkedAny) "В избранном" else "Избранное",
+                tint = if (isBookmarkedAny) accent else textPrimary,
+                highlighted = isBookmarkedAny,
+                iconModifier = Modifier.scale(bookmarkScale),
+                overlay = {
+                    BookmarkSparkleOverlay(
+                        trigger = bookmarkPopTrigger,
+                        color = accent,
+                        modifier = Modifier.size(44.dp)
+                    )
+                },
+                onClick = onBookmarkClick,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FoldActionCard(
+                icon = Icons.Rounded.Movie,
+                label = if (isLoadingTrailer) "Загрузка..." else "Трейлер",
+                tint = textPrimary,
+                enabled = !isLoadingTrailer,
+                onClick = onTrailerClick,
+                modifier = Modifier.weight(1f)
+            )
+            FoldActionCard(
+                icon = Icons.Rounded.Share,
+                label = "Поделиться",
+                tint = textPrimary,
+                onClick = onShareClick,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FoldActionCard(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    iconModifier: Modifier = Modifier,
+    overlay: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isLight = RezkaUiPalette.IsLight
+    val surface = RezkaUiPalette.Surface
+    val accent = RezkaUiPalette.Accent
+    val border = RezkaUiPalette.Border
+    val textSecondary = RezkaUiPalette.TextSecondary
+    val shape = RoundedCornerShape(12.dp)
+
+    val bg = when {
+        highlighted -> accent.copy(alpha = if (isLight) 0.14f else 0.18f)
+        else -> surface.copy(alpha = if (isLight) 0.88f else 0.78f)
+    }
+    val stroke = if (highlighted) accent.copy(alpha = 0.55f) else border
+
+    Column(
+        modifier = modifier
+            .height(62.dp)
+            .bounceClick(
+                enabled = enabled,
+                scaleDown = 0.94f,
+                onClick = onClick
+            )
+            .clip(shape)
+            .background(bg)
+            .border(1.dp, stroke, shape)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            overlay?.invoke()
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (enabled) tint else textSecondary,
+                modifier = iconModifier.size(20.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (highlighted) accent else textSecondary,
+            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun rememberBookmarkPopScale(trigger: Int): Float {
+    var popped by remember { mutableStateOf(false) }
+    LaunchedEffect(trigger) {
+        if (trigger > 0) {
+            popped = true
+            delay(120)
+            popped = false
+        }
+    }
+    val scale by animateFloatAsState(
+        targetValue = if (popped) 1.28f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "bookmarkBounce"
+    )
+    return scale
+}
+
+@Composable
+private fun FoldDetailLeftPane(
     details: FilmDetails,
+    posterUrl: String,
     state: FilmDetailUiState,
-    heroScrollOffsetProvider: () -> Int,
+    adaptive: AdaptiveSpec,
+    glowColor: Color,
+    sharedPosterKey: String,
     offlineCompletedCount: Int,
     activeFilmDownloads: List<DownloadTaskInfo>,
     isBookmarkedAny: Boolean,
     bookmarkPopTrigger: Int,
+    onPosterBitmap: (String, Bitmap) -> Unit,
     onBack: () -> Unit,
     onOpenDownloads: () -> Unit,
     onPosterClick: () -> Unit,
@@ -1194,128 +2049,451 @@ private fun HeroSection(
 ) {
     val progress = state.latestProgress
     val primaryLabel = when {
+        details.isPendingRelease -> "Скоро в доступе"
         progress != null && !progress.season.isNullOrBlank() && !progress.episode.isNullOrBlank() ->
             "Продолжить S${progress.season} E${progress.episode} • ${formatDurationMs(progress.positionMs)}"
         progress != null && progress.positionMs > 0L ->
             "Продолжить • ${formatDurationMs(progress.positionMs)}"
         else -> "Смотреть"
     }
+    val metaParts = listOfNotNull(
+        details.year.takeIf { it.isNotBlank() },
+        details.countries.firstOrNull()?.takeIf { it.isNotBlank() },
+        details.runtime.takeIf { it.isNotBlank() }
+    )
+    val bookmarkScale = rememberBookmarkPopScale(bookmarkPopTrigger)
 
-    val posterUrl = details.posterUrl.ifBlank { details.fullPosterUrl }
-    val fallbackAccent = RezkaUiPalette.Accent
-    val isLight = RezkaUiPalette.IsLight
-    var extractedPosterAccent by remember(posterUrl) { mutableStateOf(fallbackAccent) }
-    var extractedForUrl by remember(posterUrl) { mutableStateOf<String?>(null) }
-    var pendingBitmap by remember(posterUrl) { mutableStateOf<Bitmap?>(null) }
+    Column(
+        modifier = Modifier
+            .width(adaptive.detailLeftPaneWidth)
+            .fillMaxHeight()
+            .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(start = 20.dp, end = 12.dp, bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        DetailTopPillRow(
+            onBack = onBack,
+            activeFilmDownloads = activeFilmDownloads,
+            offlineCompletedCount = offlineCompletedCount,
+            onOpenDownloads = onOpenDownloads
+        )
 
-    LaunchedEffect(posterUrl, pendingBitmap) {
-        val bitmap = pendingBitmap ?: return@LaunchedEffect
-        if (extractedForUrl == posterUrl) {
-            pendingBitmap = null
-            return@LaunchedEffect
+        Spacer(modifier = Modifier.height(6.dp))
+
+        FoldPosterWithHalo(
+            posterUrl = posterUrl,
+            contentDescription = "${details.title} — открыть постер",
+            glowColor = glowColor,
+            sharedPosterKey = sharedPosterKey,
+            onPosterBitmap = onPosterBitmap,
+            onClick = onPosterClick
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = details.title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.ExtraBold,
+            color = RezkaUiPalette.TextPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (details.originalTitle.isNotBlank()) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = details.originalTitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = RezkaUiPalette.TextSecondary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
-        val accent = withContext(Dispatchers.Default) {
-            PosterColorExtractor.extractAccentColor(bitmap, fallbackAccent)
+
+        if (metaParts.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = metaParts.joinToString(" • "),
+                style = MaterialTheme.typography.labelMedium,
+                color = RezkaUiPalette.TextSecondary,
+                textAlign = TextAlign.Center
+            )
         }
-        extractedPosterAccent = accent
-        extractedForUrl = posterUrl
-        pendingBitmap = null
+
+        if (details.ratingImdb.isNotBlank() || details.ratingKp.isNotBlank() || details.ratingHr.isNotBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            DetailRatingsRow(
+                imdb = details.ratingImdb,
+                kp = details.ratingKp,
+                hr = details.ratingHr,
+                centered = true
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        PrimaryWatchButton(
+            label = primaryLabel,
+            enabled = !details.isPendingRelease,
+            onClick = onWatchClick
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        FoldActionGrid(
+            isBookmarkedAny = isBookmarkedAny,
+            isLoadingTrailer = state.isLoadingTrailer,
+            bookmarkScale = bookmarkScale,
+            bookmarkPopTrigger = bookmarkPopTrigger,
+            onDownloadClick = onDownloadClick,
+            onBookmarkClick = onBookmarkClick,
+            onTrailerClick = onTrailerClick,
+            onShareClick = onShareClick
+        )
     }
+}
 
-    val animatedGlowColor by animateColorAsState(
-        targetValue = extractedPosterAccent,
-        animationSpec = tween(durationMillis = 650),
-        label = "heroPosterAccentGlow"
+@Composable
+private fun FoldPreviewMasterDetail(
+    previewFilm: FilmItem,
+    adaptive: AdaptiveSpec,
+    glowColor: Color,
+    sharedPosterKey: String,
+    statusBarTop: Dp,
+    onPosterBitmap: (String, Bitmap) -> Unit,
+    onBack: () -> Unit
+) {
+    val metaParts = listOf(previewFilm.year, previewFilm.country, previewFilm.genre)
+        .filter { it.isNotBlank() }
+
+    DetailFullBleedBackdrop(
+        backdropUrl = previewFilm.posterUrl,
+        glowColor = glowColor
     )
 
-    var bookmarkPopped by remember { mutableStateOf(false) }
-    LaunchedEffect(bookmarkPopTrigger) {
-        if (bookmarkPopTrigger > 0) {
-            bookmarkPopped = true
-            delay(120)
-            bookmarkPopped = false
-        }
-    }
-    val bookmarkScale by animateFloatAsState(
-        targetValue = if (bookmarkPopped) 1.28f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "bookmarkBounce"
-    )
-
-    Box(modifier = Modifier.fillMaxWidth()) {
-        // Blurred hero backdrop with gentle scroll parallax
-        Box(
+    Row(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(350.dp)
-                .clipToBounds()
+                .width(adaptive.detailLeftPaneWidth)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(start = 20.dp, end = 12.dp, bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            AsyncImage(
-                model = details.fullPosterUrl.ifBlank { details.posterUrl },
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+            DetailTopPillRow(onBack = onBack)
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            FoldPosterWithHalo(
+                posterUrl = previewFilm.posterUrl,
+                contentDescription = previewFilm.title,
+                glowColor = glowColor,
+                sharedPosterKey = sharedPosterKey,
+                onPosterBitmap = onPosterBitmap
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = previewFilm.title,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.ExtraBold,
+                color = RezkaUiPalette.TextPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (metaParts.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = metaParts.joinToString(" • "),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = RezkaUiPalette.TextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (previewFilm.ratingKp.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                DetailRatingsRow(kp = previewFilm.ratingKp, centered = true)
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            ShimmerBox(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(390.dp)
-                    .graphicsLayer {
-                        val maxShiftPx = 64.dp.toPx()
-                        scaleX = 1.08f
-                        scaleY = 1.32f
-                        translationY = (heroScrollOffsetProvider() * 0.32f).coerceIn(0f, maxShiftPx)
-                    }
-                    .blur(20.dp)
+                    .height(50.dp)
+                    .clip(RoundedCornerShape(14.dp))
             )
-            Box(
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+                ShimmerBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+                ShimmerBox(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(62.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                )
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    top = statusBarTop + 16.dp,
+                    bottom = 36.dp,
+                    start = 8.dp,
+                    end = 20.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            ShimmerBodyPlaceholders(horizontalPadding = 0.dp)
+        }
+    }
+}
+
+@Composable
+private fun PhonePreviewDetail(
+    previewFilm: FilmItem,
+    glowColor: Color,
+    sharedPosterKey: String,
+    onPosterBitmap: (String, Bitmap) -> Unit,
+    onBack: () -> Unit
+) {
+    val metaParts = listOf(previewFilm.year, previewFilm.country, previewFilm.genre)
+        .filter { it.isNotBlank() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 36.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            DetailHeroBackdrop(
+                backdropUrl = previewFilm.posterUrl,
+                glowColor = glowColor
+            )
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        if (isLight) {
-                            Brush.verticalGradient(
-                                0f to RezkaUiPalette.Background.copy(alpha = 0.25f),
-                                0.38f to RezkaUiPalette.Background.copy(alpha = 0.72f),
-                                0.70f to RezkaUiPalette.Background.copy(alpha = 0.94f),
-                                1f to RezkaUiPalette.Background
-                            )
-                        } else {
-                            Brush.verticalGradient(
-                                0f to RezkaUiPalette.Background.copy(alpha = 0.45f),
-                                0.45f to RezkaUiPalette.Background.copy(alpha = 0.72f),
-                                1f to RezkaUiPalette.Background
+                    .fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 16.dp)
+            ) {
+                DetailTopPillRow(onBack = onBack)
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    DetailPosterImage(
+                        posterUrl = previewFilm.posterUrl,
+                        contentDescription = previewFilm.title,
+                        width = 114.dp,
+                        height = 170.dp,
+                        cornerRadius = 14.dp,
+                        sharedPosterKey = sharedPosterKey,
+                        onPosterBitmap = onPosterBitmap
+                    )
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = previewFilm.title,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = RezkaUiPalette.TextPrimary,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (metaParts.isNotEmpty()) {
+                            Text(
+                                text = metaParts.joinToString(" • "),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = RezkaUiPalette.TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    )
-            )
+                        if (previewFilm.ratingKp.isNotBlank()) {
+                            DetailRatingsRow(kp = previewFilm.ratingKp)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+                ShimmerBox(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    repeat(4) {
+                        ShimmerBox(
+                            modifier = Modifier
+                                .width(60.dp)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    }
+                }
+            }
         }
-        // Soft ambient glow derived from the poster's dominant accent color
-        val topGlowAlpha = if (isLight) 0.16f else 0.28f
-        val midGlowAlpha = if (isLight) 0.07f else 0.14f
-        val radialGlowAlpha = if (isLight) 0.16f else 0.30f
-        Box(
+
+        Spacer(modifier = Modifier.height(12.dp))
+        ShimmerBodyPlaceholders(horizontalPadding = 16.dp)
+    }
+}
+
+@Composable
+private fun ShimmerBodyPlaceholders(horizontalPadding: Dp) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ShimmerBox(modifier = Modifier.width(68.dp).height(26.dp).clip(RoundedCornerShape(8.dp)))
+            ShimmerBox(modifier = Modifier.width(84.dp).height(26.dp).clip(RoundedCornerShape(8.dp)))
+            ShimmerBox(modifier = Modifier.width(72.dp).height(26.dp).clip(RoundedCornerShape(8.dp)))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            ShimmerBox(modifier = Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(6.dp)))
+            ShimmerBox(modifier = Modifier.fillMaxWidth(0.92f).height(14.dp).clip(RoundedCornerShape(6.dp)))
+            ShimmerBox(modifier = Modifier.fillMaxWidth(0.68f).height(14.dp).clip(RoundedCornerShape(6.dp)))
+        }
+        ShimmerBox(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(360.dp)
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to animatedGlowColor.copy(alpha = topGlowAlpha),
-                            0.55f to animatedGlowColor.copy(alpha = midGlowAlpha),
-                            1f to Color.Transparent
-                        )
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                animatedGlowColor.copy(alpha = radialGlowAlpha),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.24f, size.height * 0.48f),
-                            radius = size.width * 0.85f
-                        )
-                    )
-                }
+                .height(112.dp)
+                .clip(RoundedCornerShape(14.dp))
+        )
+        ShimmerBox(
+            modifier = Modifier
+                .width(140.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(4) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                )
+            }
+        }
+        ShimmerBox(
+            modifier = Modifier
+                .width(100.dp)
+                .height(20.dp)
+                .clip(RoundedCornerShape(6.dp))
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            repeat(3) {
+                ShimmerBox(
+                    modifier = Modifier
+                        .width(122.dp)
+                        .height(183.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroSection(
+    details: FilmDetails,
+    posterUrl: String,
+    backdropUrl: String,
+    state: FilmDetailUiState,
+    glowColor: Color,
+    sharedPosterKey: String,
+    heroScrollOffsetProvider: () -> Int,
+    offlineCompletedCount: Int,
+    activeFilmDownloads: List<DownloadTaskInfo>,
+    isBookmarkedAny: Boolean,
+    bookmarkPopTrigger: Int,
+    onPosterBitmap: (String, Bitmap) -> Unit,
+    onBack: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPosterClick: () -> Unit,
+    onWatchClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onBookmarkClick: () -> Unit,
+    onTrailerClick: () -> Unit,
+    onShareClick: () -> Unit
+) {
+    val progress = state.latestProgress
+    val primaryLabel = when {
+        details.isPendingRelease -> "Скоро в доступе"
+        progress != null && !progress.season.isNullOrBlank() && !progress.episode.isNullOrBlank() ->
+            "Продолжить S${progress.season} E${progress.episode} • ${formatDurationMs(progress.positionMs)}"
+        progress != null && progress.positionMs > 0L ->
+            "Продолжить • ${formatDurationMs(progress.positionMs)}"
+        else -> "Смотреть"
+    }
+    val bookmarkScale = rememberBookmarkPopScale(bookmarkPopTrigger)
+    val accent = RezkaUiPalette.Accent
+    val textPrimary = RezkaUiPalette.TextPrimary
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        DetailHeroBackdrop(
+            backdropUrl = backdropUrl,
+            glowColor = glowColor,
+            heroScrollOffsetProvider = heroScrollOffsetProvider
         )
 
         Column(
@@ -1324,117 +2502,30 @@ private fun HeroSection(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = 16.dp)
         ) {
-            // Back bar (dark-scrim pill stays legible over any poster in both Light & Dark themes)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.55f))
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Назад",
-                        tint = Color.White
-                    )
-                }
-
-                val liveDownloading = activeFilmDownloads.firstOrNull {
-                    it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.QUEUED
-                }
-                when {
-                    liveDownloading != null -> {
-                        val pctText = if (liveDownloading.totalBytes > 0L) {
-                            val pct = ((liveDownloading.downloadedBytes * 100L) / liveDownloading.totalBytes)
-                                .toInt().coerceIn(0, 100)
-                            " $pct%"
-                        } else ""
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color.Black.copy(alpha = 0.58f))
-                                .border(1.dp, RezkaUiPalette.Accent.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
-                                .clickable(onClick = onOpenDownloads)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                color = RezkaUiPalette.Accent,
-                                modifier = Modifier.size(12.dp),
-                                strokeWidth = 1.8.dp
-                            )
-                            Text(
-                                text = "Загрузки (${activeFilmDownloads.size})$pctText",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-
-                    offlineCompletedCount > 0 -> {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .background(Color.Black.copy(alpha = 0.58f))
-                                .border(1.dp, RezkaUiPalette.Success.copy(alpha = 0.8f), RoundedCornerShape(20.dp))
-                                .clickable(onClick = onOpenDownloads)
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = null,
-                                tint = RezkaUiPalette.Success,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Офлайн ($offlineCompletedCount)",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
+            DetailTopPillRow(
+                onBack = onBack,
+                activeFilmDownloads = activeFilmDownloads,
+                offlineCompletedCount = offlineCompletedCount,
+                onOpenDownloads = onOpenDownloads
+            )
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Poster (tappable for zoomable fullscreen lightbox) + Title block
+            // Poster (shared element + tappable for zoomable fullscreen lightbox) + Title block
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
-                AsyncImage(
-                    model = posterUrl,
+                DetailPosterImage(
+                    posterUrl = posterUrl,
                     contentDescription = "${details.title} — открыть постер",
-                    contentScale = ContentScale.Crop,
-                    onSuccess = { success ->
-                        if (extractedForUrl != posterUrl) {
-                            val bmp = (success.result.drawable as? BitmapDrawable)?.bitmap
-                            if (bmp != null) {
-                                pendingBitmap = bmp
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .width(114.dp)
-                        .height(170.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(RezkaUiPalette.Surface)
-                        .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(12.dp))
-                        .clickable(onClick = onPosterClick)
+                    width = 114.dp,
+                    height = 170.dp,
+                    cornerRadius = 14.dp,
+                    sharedPosterKey = sharedPosterKey,
+                    onPosterBitmap = onPosterBitmap,
+                    onClick = onPosterClick
                 )
 
                 Column(
@@ -1445,7 +2536,7 @@ private fun HeroSection(
                         text = details.title,
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        color = RezkaUiPalette.TextPrimary,
+                        color = textPrimary,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1459,7 +2550,6 @@ private fun HeroSection(
                         )
                     }
 
-                    // Compact meta chips
                     val metaParts = listOfNotNull(
                         details.year.takeIf { it.isNotBlank() },
                         details.countries.firstOrNull()?.takeIf { it.isNotBlank() },
@@ -1473,55 +2563,21 @@ private fun HeroSection(
                         )
                     }
 
-                    // Ratings on background surface (crisp contrast in Light & Dark modes)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (details.ratingImdb.isNotBlank()) {
-                            RatingBadge(label = "IMDb", rating = details.ratingImdb, onPoster = false)
-                        }
-                        if (details.ratingKp.isNotBlank()) {
-                            RatingBadge(label = "КП", rating = details.ratingKp, onPoster = false)
-                        }
-                        if (details.ratingHr.isNotBlank()) {
-                            RatingBadge(label = "HR", rating = details.ratingHr, onPoster = false)
-                        }
-                    }
+                    DetailRatingsRow(
+                        imdb = details.ratingImdb,
+                        kp = details.ratingKp,
+                        hr = details.ratingHr
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Primary Watch CTA
-            Button(
-                onClick = onWatchClick,
+            PrimaryWatchButton(
+                label = primaryLabel,
                 enabled = !details.isPendingRelease,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = RezkaUiPalette.Accent,
-                    contentColor = RezkaUiPalette.OnAccent,
-                    disabledContainerColor = RezkaUiPalette.Border,
-                    disabledContentColor = RezkaUiPalette.TextSecondary
-                )
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = if (details.isPendingRelease) "Скоро в доступе" else primaryLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+                onClick = onWatchClick
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -1533,27 +2589,34 @@ private fun HeroSection(
                 ActionIconButton(
                     icon = Icons.Rounded.Download,
                     label = "Скачать",
-                    tint = RezkaUiPalette.TextPrimary,
+                    tint = textPrimary,
                     onClick = onDownloadClick
                 )
                 ActionIconButton(
                     icon = if (isBookmarkedAny) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                     label = if (isBookmarkedAny) "В избранном" else "Избранное",
-                    tint = if (isBookmarkedAny) RezkaUiPalette.Accent else RezkaUiPalette.TextPrimary,
+                    tint = if (isBookmarkedAny) accent else textPrimary,
                     iconModifier = Modifier.scale(bookmarkScale),
+                    overlay = {
+                        BookmarkSparkleOverlay(
+                            trigger = bookmarkPopTrigger,
+                            color = accent,
+                            modifier = Modifier.size(48.dp)
+                        )
+                    },
                     onClick = onBookmarkClick
                 )
                 ActionIconButton(
                     icon = Icons.Rounded.Movie,
                     label = if (state.isLoadingTrailer) "Загрузка..." else "Трейлер",
-                    tint = RezkaUiPalette.TextPrimary,
+                    tint = textPrimary,
                     enabled = !state.isLoadingTrailer,
                     onClick = onTrailerClick
                 )
                 ActionIconButton(
                     icon = Icons.Rounded.Share,
                     label = "Поделиться",
-                    tint = RezkaUiPalette.TextPrimary,
+                    tint = textPrimary,
                     onClick = onShareClick
                 )
             }
@@ -1565,6 +2628,7 @@ private fun HeroSection(
 private fun InlineVoiceEpisodeStrip(
     details: FilmDetails,
     state: FilmDetailUiState,
+    horizontalPadding: Dp = 16.dp,
     onSelectVoice: (VoiceItem) -> Unit,
     onSelectSeason: (String) -> Unit,
     onPlayEpisode: (String, String) -> Unit,
@@ -1594,7 +2658,7 @@ private fun InlineVoiceEpisodeStrip(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = horizontalPadding, vertical = 8.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(RezkaUiPalette.Surface)
             .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(14.dp))
@@ -1627,10 +2691,10 @@ private fun InlineVoiceEpisodeStrip(
             }
             Row(
                 modifier = Modifier
+                    .bounceClick(scaleDown = 0.94f, onClick = onOpenDownloadPicker)
                     .clip(RoundedCornerShape(10.dp))
                     .background(RezkaUiPalette.Elevated)
                     .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onOpenDownloadPicker)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1664,6 +2728,12 @@ private fun InlineVoiceEpisodeStrip(
                         state.latestProgress?.voiceId == voice.id
                     Row(
                         modifier = Modifier
+                            .animateItem()
+                            .bounceClick(
+                                scaleDown = 0.94f,
+                                hapticEnabled = false,
+                                onClick = { onSelectVoice(voice) }
+                            )
                             .clip(RoundedCornerShape(10.dp))
                             .background(
                                 if (isSelected) RezkaUiPalette.Accent else RezkaUiPalette.Elevated
@@ -1677,7 +2747,6 @@ private fun InlineVoiceEpisodeStrip(
                                 },
                                 shape = RoundedCornerShape(10.dp)
                             )
-                            .clickable { onSelectVoice(voice) }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1741,6 +2810,12 @@ private fun InlineVoiceEpisodeStrip(
                             val isSelected = season.seasonId == (selectedSeason?.seasonId ?: state.selectedSeasonId)
                             Box(
                                 modifier = Modifier
+                                    .animateItem()
+                                    .bounceClick(
+                                        scaleDown = 0.94f,
+                                        hapticEnabled = false,
+                                        onClick = { onSelectSeason(season.seasonId) }
+                                    )
                                     .clip(RoundedCornerShape(9.dp))
                                     .background(
                                         if (isSelected) {
@@ -1754,7 +2829,6 @@ private fun InlineVoiceEpisodeStrip(
                                         color = if (isSelected) RezkaUiPalette.Accent else RezkaUiPalette.Border,
                                         shape = RoundedCornerShape(9.dp)
                                     )
-                                    .clickable { onSelectSeason(season.seasonId) }
                                     .padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
                                 Text(
@@ -1799,17 +2873,19 @@ private fun InlineVoiceEpisodeStrip(
                                     progressFraction = progressFraction,
                                     downloadStatus = dlInfo?.status,
                                     isLaunching = state.launchingInlineEpisodeKey == epKey,
-                                    onClick = { onPlayEpisode(ep.seasonId, ep.episodeId) }
+                                    onClick = { onPlayEpisode(ep.seasonId, ep.episodeId) },
+                                    modifier = Modifier.animateItem()
                                 )
                             }
                             item(key = "inline_download_all_chip") {
                                 Row(
                                     modifier = Modifier
+                                        .animateItem()
                                         .height(46.dp)
+                                        .bounceClick(scaleDown = 0.94f, onClick = onOpenDownloadPicker)
                                         .clip(RoundedCornerShape(11.dp))
                                         .background(RezkaUiPalette.Elevated)
                                         .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(11.dp))
-                                        .clickable(onClick = onOpenDownloadPicker)
                                         .padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1864,7 +2940,8 @@ private fun InlineEpisodePill(
     progressFraction: Float,
     downloadStatus: DownloadStatus?,
     isLaunching: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isWatched = progressFraction >= 0.85f
     val isInProgress = progressFraction >= 0.03f && !isWatched
@@ -1884,13 +2961,18 @@ private fun InlineEpisodePill(
     }
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .widthIn(min = 72.dp)
             .height(46.dp)
+            .bounceClick(
+                enabled = !isLaunching,
+                scaleDown = 0.93f,
+                hapticEnabled = false,
+                onClick = onClick
+            )
             .clip(RoundedCornerShape(11.dp))
             .background(containerBg)
             .border(width = if (isSelected) 1.5.dp else 1.dp, color = borderColor, shape = RoundedCornerShape(11.dp))
-            .clickable(enabled = !isLaunching, onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -2071,22 +3153,33 @@ private fun ActionIconButton(
     tint: Color,
     enabled: Boolean = true,
     iconModifier: Modifier = Modifier,
+    overlay: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
+            .bounceClick(
+                enabled = enabled,
+                scaleDown = 0.92f,
+                onClick = onClick
+            )
             .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (enabled) tint else RezkaUiPalette.TextSecondary,
-            modifier = iconModifier.size(22.dp)
-        )
+        Box(
+            modifier = Modifier.size(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            overlay?.invoke()
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (enabled) tint else RezkaUiPalette.TextSecondary,
+                modifier = iconModifier.size(22.dp)
+            )
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -2097,13 +3190,16 @@ private fun ActionIconButton(
 }
 
 @Composable
-private fun SectionHeader(title: String) {
+private fun SectionHeader(
+    title: String,
+    horizontalPadding: Dp = 16.dp
+) {
     Text(
         text = title,
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.Bold,
         color = RezkaUiPalette.TextPrimary,
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp)
+        modifier = Modifier.padding(start = horizontalPadding, end = horizontalPadding, top = 18.dp, bottom = 10.dp)
     )
 }
 
@@ -2111,13 +3207,14 @@ private fun SectionHeader(title: String) {
 private fun CollapsibleSectionHeader(
     title: String,
     expanded: Boolean,
+    horizontalPadding: Dp = 16.dp,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = horizontalPadding, vertical = 14.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2138,13 +3235,20 @@ private fun CollapsibleSectionHeader(
 @Composable
 private fun CastCard(
     person: PersonItem,
+    modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .width(82.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier.bounceClick(scaleDown = 0.94f, onClick = onClick)
+                } else {
+                    Modifier
+                }
+            )
             .clip(RoundedCornerShape(10.dp))
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 2.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -2195,11 +3299,14 @@ private fun CastCard(
 }
 
 @Composable
-private fun ScheduleSectionContent(groups: List<ScheduleGroup>) {
+private fun ScheduleSectionContent(
+    groups: List<ScheduleGroup>,
+    horizontalPadding: Dp = 16.dp
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = horizontalPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         groups.forEach { group ->
@@ -2262,24 +3369,27 @@ private fun ScheduleSectionContent(groups: List<ScheduleGroup>) {
 @Composable
 private fun CollectionSectionContent(
     items: List<CollectionItem>,
+    horizontalPadding: Dp = 16.dp,
     onItemClick: (String) -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = horizontalPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         items.forEach { item ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bounceClick(
+                        enabled = !item.url.isNullOrBlank(),
+                        scaleDown = 0.98f,
+                        onClick = { item.url?.let(onItemClick) }
+                    )
                     .clip(RoundedCornerShape(10.dp))
                     .background(RezkaUiPalette.Surface)
                     .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(10.dp))
-                    .clickable(enabled = !item.url.isNullOrBlank()) {
-                        item.url?.let(onItemClick)
-                    }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -2315,17 +3425,21 @@ private fun CollectionSectionContent(
 }
 
 @Composable
-private fun CommentCard(comment: CommentItem) {
-    val startPadding = (16 + (comment.indent.coerceIn(0, 4) * 14)).dp
+private fun CommentCard(
+    comment: CommentItem,
+    horizontalPadding: Dp = 16.dp,
+    modifier: Modifier = Modifier
+) {
+    val startPadding = horizontalPadding + (comment.indent.coerceIn(0, 4) * 14).dp
     val containsSpoiler = remember(comment.text) {
         comment.text.contains("спойлер", ignoreCase = true)
     }
     var spoilerRevealed by rememberSaveable(comment.id) { mutableStateOf(!containsSpoiler) }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(start = startPadding, end = 16.dp, top = 4.dp, bottom = 6.dp)
+            .padding(start = startPadding, end = horizontalPadding, top = 4.dp, bottom = 6.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(RezkaUiPalette.Surface)
             .border(1.dp, RezkaUiPalette.Border, RoundedCornerShape(12.dp))
