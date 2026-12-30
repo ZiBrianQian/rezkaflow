@@ -1818,7 +1818,8 @@ private fun FoldPosterWithHalo(
         modifier = Modifier
             .padding(vertical = 8.dp)
             .drawBehind {
-                val radius = size.maxDimension * 0.72f * haloScale
+                if (size.maxDimension <= 0f) return@drawBehind
+                val radius = (size.maxDimension * 0.72f * haloScale).coerceAtLeast(1f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(

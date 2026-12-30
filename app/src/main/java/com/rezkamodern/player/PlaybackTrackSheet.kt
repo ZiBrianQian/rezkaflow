@@ -960,10 +960,10 @@ private fun SheetOptionRow(
             .background(bgColor)
             .drawBehind {
                 val p = pulseProgress.value
-                if (p > 0f && p < 1f) {
+                if (p > 0f && p < 1f && size.width > 0f && size.height > 0f) {
                     val w = size.width
                     val h = size.height
-                    val radius = w.coerceAtLeast(h) * (0.35f + 0.85f * p)
+                    val radius = (w.coerceAtLeast(h) * (0.35f + 0.85f * p)).coerceAtLeast(1f)
                     val center = Offset(w * (0.18f + 0.64f * p), h * 0.5f)
                     val fade = 1f - p
                     drawRect(

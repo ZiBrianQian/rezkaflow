@@ -75,11 +75,13 @@ fun RezkaFlowTheme(
     val accentColor = remember(preset, isLight, context) {
         when {
             preset == AccentColorPreset.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (isLight) {
-                    dynamicLightColorScheme(context).primary
-                } else {
-                    dynamicDarkColorScheme(context).primary
-                }
+                runCatching {
+                    if (isLight) {
+                        dynamicLightColorScheme(context).primary
+                    } else {
+                        dynamicDarkColorScheme(context).primary
+                    }
+                }.getOrElse { Color(preset.colorHex) }
             }
             isLight && preset == AccentColorPreset.REZKA -> Color(0xFF0082B3)
             isLight && preset == AccentColorPreset.GOLD -> Color(0xFFC27803)

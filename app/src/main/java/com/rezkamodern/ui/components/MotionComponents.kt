@@ -59,7 +59,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
@@ -124,13 +123,15 @@ fun Modifier.rezkaSharedPoster(
     }
 }
 
+internal fun safeNonNegativeDp(value: Dp): Dp = value.coerceAtLeast(0.dp)
+
 @Composable
 fun Modifier.bounceClick(
     enabled: Boolean = true,
     scaleDown: Float = 0.95f,
     hapticEnabled: Boolean = true,
     onClick: () -> Unit
-): Modifier = composed {
+): Modifier {
     val haptic = LocalHapticFeedback.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -142,7 +143,7 @@ fun Modifier.bounceClick(
         ),
         label = "bounce_click_scale"
     )
-    this
+    return this
         .graphicsLayer {
             scaleX = scale
             scaleY = scale
@@ -165,7 +166,7 @@ fun Modifier.liquidGlassPulse(
     selected: Boolean,
     accentColor: Color,
     cornerRadius: Dp = 12.dp
-): Modifier = composed {
+): Modifier {
     val reducedMotion = LocalMotionPreferences.current.reducedMotion
     var wasSelected by remember { mutableStateOf(selected) }
     val progress = remember { Animatable(0f) }
@@ -183,13 +184,13 @@ fun Modifier.liquidGlassPulse(
         wasSelected = selected
     }
 
-    drawWithContent {
+    return this.drawWithContent {
         drawContent()
         val p = progress.value
         if (p <= 0.001f || p >= 0.999f || size.width <= 0f || size.height <= 0f) {
             return@drawWithContent
         }
-        val radiusPx = cornerRadius.toPx()
+        val radiusPx = cornerRadius.toPx().coerceAtLeast(0f)
         val clipShapePath = Path().apply {
             addRoundRect(
                 RoundRect(
@@ -204,13 +205,14 @@ fun Modifier.liquidGlassPulse(
             y = size.height * (0.48f - 0.14f * sin(p * PI).toFloat())
         )
         val glowRadius = (size.maxDimension * (0.34f + 0.72f * p)).coerceAtLeast(18f)
+        if (!glowRadius.isFinite()) return@drawWithContent
 
         clipPath(clipShapePath) {
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = 0.28f * fade),
-                        accentColor.copy(alpha = 0.26f * fade),
+                        Color.White.copy(alpha = (0.28f * fade).coerceIn(0f, 1f)),
+                        accentColor.copy(alpha = (0.26f * fade).coerceIn(0f, 1f)),
                         Color.Transparent
                     ),
                     center = glowCenter,

@@ -798,7 +798,7 @@ private fun CinemaSeekBar(
         val usableWidth = endX - startX
         val centerY = size.height / 2f
         val trackPx = trackHeight.toPx()
-        val thumbRadius = thumbDiameter.toPx() / 2f
+        val thumbRadius = (thumbDiameter.coerceAtLeast(1.dp).toPx()) / 2f
 
         // Inactive base track
         drawLine(

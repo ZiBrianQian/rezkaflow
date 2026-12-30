@@ -619,11 +619,13 @@ private fun AppearanceSettingsCard(
                     when {
                         preset == AccentColorPreset.DYNAMIC &&
                             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                            if (isLightTheme) {
-                                dynamicLightColorScheme(context).primary
-                            } else {
-                                dynamicDarkColorScheme(context).primary
-                            }
+                            runCatching {
+                                if (isLightTheme) {
+                                    dynamicLightColorScheme(context).primary
+                                } else {
+                                    dynamicDarkColorScheme(context).primary
+                                }
+                            }.getOrElse { Color(preset.colorHex) }
                         }
                         isLightTheme && preset == AccentColorPreset.REZKA -> Color(0xFF0082B3)
                         isLightTheme && preset == AccentColorPreset.GOLD -> Color(0xFFC27803)
@@ -736,12 +738,18 @@ private fun AccentColorSwatch(
     )
     val borderWidth by animateDpAsState(
         targetValue = if (isSelected) 2.dp else 1.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "swatch_border_width"
     )
     val ringPadding by animateDpAsState(
         targetValue = if (isSelected) 3.dp else 0.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "swatch_ring_padding"
     )
     val scale by animateFloatAsState(
@@ -774,11 +782,11 @@ private fun AccentColorSwatch(
                 }
                 .clip(CircleShape)
                 .border(
-                    width = borderWidth,
+                    width = borderWidth.coerceAtLeast(0.dp),
                     color = borderColor,
                     shape = CircleShape
                 )
-                .padding(ringPadding)
+                .padding(ringPadding.coerceAtLeast(0.dp))
                 .clip(CircleShape)
                 .background(swatchColor),
             contentAlignment = Alignment.Center
@@ -872,7 +880,7 @@ private fun MirrorsSettingsCard(
 
         Spacer(modifier = Modifier.height(2.dp))
 
-        state.settings.customMirrors.forEach { mirror ->
+        state.settings.customMirrors.distinct().forEach { mirror ->
             key(mirror) {
                 val isSelected = mirror == state.settings.mirrorUrl
                 val isPinging = mirror in state.pingingMirrors
@@ -1684,7 +1692,10 @@ private fun ThemeModePreviewCard(
     )
     val borderWidth by animateDpAsState(
         targetValue = if (selected) 2.dp else 1.dp,
-        animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "theme_card_border_width"
     )
     val scale by animateFloatAsState(
@@ -1710,7 +1721,7 @@ private fun ThemeModePreviewCard(
             .clip(cardShape)
             .background(containerColor)
             .border(
-                width = borderWidth,
+                width = borderWidth.coerceAtLeast(0.dp),
                 color = borderColor,
                 shape = cardShape
             )

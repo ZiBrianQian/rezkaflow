@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "rezkaflow_settings")
@@ -48,6 +49,10 @@ data class UserSettings(
 class AppSettings(context: Context) {
 
     private val dataStore = (context.applicationContext ?: context).dataStore
+
+    @Volatile
+    var cachedSettings: UserSettings = UserSettings()
+        private set
 
     val settingsFlow: Flow<UserSettings> = dataStore.data
         .catch { exception ->
@@ -109,6 +114,7 @@ class AppSettings(context: Context) {
                 reducedMotion = prefs[KEY_REDUCED_MOTION] ?: false
             )
         }
+        .onEach { cachedSettings = it }
 
     suspend fun getCurrent(): UserSettings = settingsFlow.first()
 

@@ -46,7 +46,7 @@ class SettingsViewModel(
     private val appUpdater: AppUpdater
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SettingsUiState())
+    private val _uiState = MutableStateFlow(SettingsUiState(settings = appSettings.cachedSettings))
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)

@@ -510,8 +510,9 @@ private fun TheaterPosterWheel(
     ) {
         // Radial theater spotlight behind the winning slot
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (size.minDimension <= 0f) return@Canvas
             val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = size.minDimension * 0.72f
+            val radius = (size.minDimension * 0.72f).coerceAtLeast(1f)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
